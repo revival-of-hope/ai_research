@@ -77,7 +77,7 @@ e2e-test3/
 这是最快且不需要模型凭据的启动方式。先确保仓库后端依赖已安装，并在仓库根目录运行：
 
 ```powershell
-python testplace/e2e-test3/repro/run_offline_regression.py
+python e2e-test3/repro/run_offline_regression.py
 ```
 
 脚本会自动从仓库根目录加载 `backend/`，论文和夹具均从本目录的 `materials/` 读取。正常输出以 `总计失败项：0` 结束。
@@ -85,7 +85,7 @@ python testplace/e2e-test3/repro/run_offline_regression.py
 如果后端使用仓库虚拟环境：
 
 ```powershell
-backend\.venv\Scripts\python.exe testplace/e2e-test3/repro/run_offline_regression.py
+backend\.venv\Scripts\python.exe e2e-test3/repro/run_offline_regression.py
 ```
 
 ### 2. 启动真实页面复跑
@@ -105,7 +105,7 @@ $env:E2E_PROVIDER_TYPE = "deepseek"
 启动隔离服务：
 
 ```powershell
-python testplace/e2e-test3/repro/serve.py
+python e2e-test3/repro/serve.py
 ```
 
 默认地址为 `http://127.0.0.1:8765`。端口可设置 `E2E_PORT`。运行时数据库、会话和上传文件写入本目录的 `.runtime/`，不会写回仓库业务数据库。
@@ -113,20 +113,20 @@ python testplace/e2e-test3/repro/serve.py
 在第二个终端创建隔离账户和模型预设：
 
 ```powershell
-python testplace/e2e-test3/repro/seed.py
+python e2e-test3/repro/seed.py
 ```
 
 生成 M1–M7：
 
 ```powershell
-node testplace/e2e-test3/repro/run_browser.mjs
+node e2e-test3/repro/run_browser.mjs
 ```
 
 生成图表原图、CSV、训练日志和人工复核流程：
 
 ```powershell
-node testplace/e2e-test3/repro/run_chart_review.mjs --part=images,series,log
-node testplace/e2e-test3/repro/run_chart_review.mjs --part=review
+node e2e-test3/repro/run_chart_review.mjs --part=images,series,log
+node e2e-test3/repro/run_chart_review.mjs --part=review
 ```
 
 复跑结果默认写入 `.runtime/output/`，不会覆盖本目录中已经整理的证据快照。需要独立重跑时，可设置不同的 `E2E_RUNTIME_DIR` 和 `E2E_OUTPUT_DIR`。

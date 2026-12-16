@@ -10,7 +10,7 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PACKAGE_ROOT = SCRIPT_DIR.parent
-REPO_ROOT = Path(os.environ.get("E2E_REPO_ROOT", SCRIPT_DIR.parents[2])).resolve()
+REPO_ROOT = Path(os.environ.get("E2E_REPO_ROOT", SCRIPT_DIR.parents[1])).resolve()
 BACKEND = REPO_ROOT / "backend"
 RUNTIME = Path(os.environ.get("E2E_RUNTIME_DIR", PACKAGE_ROOT / ".runtime")).resolve()
 PORT = int(os.environ.get("E2E_PORT", "8765"))

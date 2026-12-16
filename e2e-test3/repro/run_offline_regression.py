@@ -9,7 +9,7 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PACKAGE_ROOT = SCRIPT_DIR.parent
-REPO_ROOT = Path(os.environ.get("E2E_REPO_ROOT", PACKAGE_ROOT.parents[1])).resolve()
+REPO_ROOT = Path(os.environ.get("E2E_REPO_ROOT", PACKAGE_ROOT.parents[0])).resolve()
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 

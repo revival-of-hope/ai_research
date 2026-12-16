@@ -21,8 +21,8 @@
 | `DELETE /research/conversations/{id}` | 删除历史及关联消息、执行记录或核验结果，保留资料 |
 | `POST /research/ask/stream` | 快速问答或深度研究，SSE 返回 |
 | `GET /research/comparisons` | 已保存的实验核验 |
-| `POST /research/comparisons` | 用 `paper_document_id`、`run_document_id`、`provider_id`、`metric` 创建核验 |
-| `GET /research/comparisons/{id}` | 核验内容、原文摘录及检查状态 |
+| `POST /research/comparisons` | 用 `paper_document_id`、`run_document_id`、`provider_id`、`metric` 及可选 `target` 创建核验 |
+| `GET /research/comparisons/{id}` | 核验字段、原文、复核状态、目标和整体判断 |
 | `GET /research/comparisons/{id}/evidence/{side}/{key}` | 查看对应原文，`side` 为 `paper` 或 `run` |
 | `GET /research/comparisons/{id}/source-chunks/{side}?q=...` | 在本次所选资料中查找引用，最多返回 12 个片段 |
 | `PATCH /research/comparisons/{id}` | 保存逐项修改，或用 `confirm: true` 最终确认 |
@@ -51,7 +51,7 @@ cd backend
 uv run --frozen alembic upgrade head
 ```
 
-`0001`–`0010` 原有迁移不变。新增 `0011_research_comparisons` 为 `comparison_record` 增加非空且唯一的 `conversation_id` 外键，并为所有旧核验记录创建相同所有者的历史记录。原核验 ID、资料 ID、模型 ID、摘录、人工修改、确认状态和创建时间保留；原账户、密钥、问答和文档不重建。
+`0011_research_comparisons` 为旧快照补入统一历史。执行 `0012_comparison_target` 后，新核验在同一快照保存 `target` 和 `comparability`；`0013_comparison_chart` 增加可选 `chart` 快照。旧九项与十项快照中的新增列为空，读取原记录时仍使用当时保存的字段、摘录和复核状态。
 
 新核验与对应会话在同一事务创建，保存失败则一起回滚。修改核验时使用行锁，并更新会话活跃时间。删除统一历史先删除关联核验，再删除会话，避免外键冲突。资料不会随会话删除。
 
@@ -59,12 +59,57 @@ uv run --frozen alembic upgrade head
 
 ## 实验核验的证据边界
 
-两份资料各自整理，并发执行且共用 120 秒时限。模型返回空内容时允许在剩余时限内重试一次；已有输出却无法核实引用时不重试。模型只接收已选资料的候选片段，没有联网和执行代码工具。每份最多 12 个片段，每个最多 3000 字符。
+核验共用 120 秒时限。指定结构化论文目标时，先由确定性定位器在论文候选片段内核实目标值，再只调用运行摘要提取器，模型调用从两次降为一次；论文定位失败时保留缺失原因，不把模型猜测当成目标行。没有结构化目标时保留论文与运行两侧的正常抽取路径。模型返回空内容时允许在剩余时限内重试一次；已有输出却无法核实引用时不重试。模型只接收已选资料的候选片段，没有联网和执行代码工具。每份最多 12 个片段，每个最多 3000 字符。
 
-内部比较键仍为 `dataset`、`version`、`split`、`model`、`training`、`preprocessing`、`metric`、`value`、`unit`、`seed`，状态仍为 `aligned`、`mismatch`、`unknown`；这些是 API 兼容契约，界面使用自然中文。缺失和不可信引用保持 `unknown`。数值使用十进制规范化，百分数单位归一，不自动换算尺度；指标不一致或不明确时，数值保持 `unknown`。
+内部比较键仍为 `dataset`、`version`、`split`、`model`、`training`、`preprocessing`、`metric`、`value`、`unit`、`seed`，字段状态为 `aligned`、`mismatch`、`unknown`。后端统一生成 `comparability`，其中 `status` 为 `conflict`、`insufficient`、`questionable` 或 `comparable`，`reasons` 提供字段、类型和说明。明确冲突优先，仍返回缺项；核心条件一致但版本、随机种子等适用次要信息未确认时为 `questionable`。数值比较独立计算：运行侧减论文侧，百分数用百分点，保留原显示精度，论文只有一位小数时提示舍入影响；冲突和证据不足时不显示直接差值。
 
-训练条件按预训练来源比较，忽略被否定的预训练描述；裁剪方式和输入分辨率必须在两侧具有同一组可比属性。模型名、指标简称、数据集和划分的规范化都在领域规则内完成。旧九项记录仍可读取，不凭缺失的训练条件宣称所有实验条件一致。
+训练条件按预训练来源比较，忽略被否定的预训练描述；裁剪方式和输入分辨率必须在两侧具有同一组可比属性。模型名按大小写和有依据的简称规范化，缺少 patch size、宽度后缀、权重或训练配方时保留待核实，不因写法差异直接判冲突。指标简称、数据集和划分的规范化都在领域规则内完成。旧九项记录仍可读取，不凭缺失的训练条件宣称所有实验条件一致。
 
-论文信息的确定性补齐只限于结果值所在片段、目标表格标题及前后各两个原文片段，按数据库 `ordinal` 判断原文顺序。其他章节的同名模型不扩大取证范围；没有结果值引用时不补齐条件。表号不符、多张目标表仍无法区分时保持未知。运行摘要只从显式标签行补齐缺失内容，不覆盖已有候选。所有补齐都保留逐字摘录和对应片段 ID。
+可选 `target` 包含 `model`、`table`、`qualifier`，适用于论文侧。目标检索在既有片段预算内优先保留目标行、表头、表题和分组。结构化定位返回有原文依据的字段，无法区分多行或绑定指标列时保留待复核。只填写 `metric` 时使用原关键词检索。
 
-人工修改引用时验证文本片段属于当前记录对应的那份资料，且摘录确实出现在其中。资料删除后保留保存的摘录；PDF 页码只在摘录唯一匹配某页时提供，不猜测表格坐标或 OCR 内容。
+结构化定位覆盖模型位于行首的普通结果表、模型后带类型文本、多行/重复表头、模型位于列头且数据集位于行首的矩阵表，以及 PDF 显式保留 `(a)/(b)` 并排 panel 的表题表。只有目标模型、表号或子表、行参数、指标列和表题分组能够唯一绑定到同一数值时才返回论文结果；裸 `Acc` 只接受 accuracy 请求，Top-1 Error、非匹配数据集或不同分辨率必须拒绝。其他布局仍使用候选片段和人工复核。
+
+人工修改引用时先检查资料归属，再检查逐字匹配及 PDF 换行规范化，指定目标时还检查摘录能否支持该实验。数值字段必须让报告数字出现在同一摘录中；`Im-`、`dif-` 等行尾断词不会导致指标或单位被误删，但过短的前缀不视为有效匹配。修改后重新计算关联字段并检查待复核状态，再进行归档。资料删除后保留已保存的摘录，PDF 页码仅在摘录唯一匹配某页时提供。
+
+## 图表对照
+
+复核页增加一个“图表对照”区域。原图模式由后端按用户拥有的论文 PDF 渲染指定页，运行侧上传 PNG/JPG；用户可以并排缩放、框选论文局部、填写图号和来源备注，保存后随核验记录重开。图像只作为人工依据，不发送给模型。
+
+结构化模式允许从论文目标表提取或人工核实少量多行数据，并导入运行 CSV。配对按模型名或相同参数值进行，禁止按行号连接；缺失型号留空，重复键拒绝保存，不补零。横轴可用模型名或论文 MACs，借用论文 MACs 时必须逐行检查 CSV 的分辨率列并与论文预处理核对；缺失或不一致时禁止借用和自动叠加。自动提取的论文行必须能由原文块、摘录、模型、数值和横坐标重新核实；用户编辑后转为人工行，服务端仍拒绝被篡改的自动行。差值仅在条件与尺度允许时显示；点击数据点可回看论文摘录和 CSV 原始行。
+
+```mermaid
+sequenceDiagram
+    participant UI as 核验页
+    participant S as 核验服务
+    participant DB as PostgreSQL
+    participant A as 两侧抽取
+    UI->>S: 提交资料、指标和可选论文目标
+    S->>DB: 验证归属并检索候选
+    S->>A: 并发抽取
+    A-->>S: 候选原值与摘录
+    Note over S: 核对目标证据并计算判断
+    S->>DB: 复查归属，事务保存快照与历史
+    S-->>UI: 字段、证据、判断与原因
+    UI->>S: 保存人工复核
+    S->>DB: 锁定记录并检查新引用
+    Note over S: 更新判断与关联项复核状态
+    S-->>UI: 返回保存后的快照
+```
+
+```mermaid
+stateDiagram-v2
+    state "待复核" as Pending
+    state "已核实" as Checked
+    state "未解决" as Unresolved
+    [*] --> Pending
+    Pending --> Checked: 确认该项
+    Pending --> Unresolved: 标记未解决
+    Unresolved --> Checked: 核实后确认
+    Checked --> Unresolved: 重新标记
+    Checked --> Pending: 相关依据或判断变化
+    Unresolved --> Pending: 相关依据或判断变化
+    note right of Checked
+      所有项目已检查后可归档
+      未解决项随只读快照保留
+    end note
+```

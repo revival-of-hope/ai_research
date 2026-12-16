@@ -37,6 +37,7 @@ export function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [error, setError] = useState("");
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [breadcrumbDetail, setBreadcrumbDetail] = useState<string>();
   const currentPage: Record<string, string> = {
     "/research/comparisons": "实验核验",
     "/sources": "资料库",
@@ -45,6 +46,7 @@ export function AppShell() {
     "/guide": "使用说明",
     "/admin": "用户管理",
   };
+  const pageTitle = currentPage[pathname] || "工作台";
 
   // The research page owns its conversations and model controls, but shares
   // WorkspaceNavigation and WorkspaceAccount with every other workspace page.
@@ -64,11 +66,14 @@ export function AppShell() {
       <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b border-slate-100 bg-white px-4 sm:px-7">
         <button type="button" onClick={() => setMobileOpen(true)} aria-label="打开工作区导航"
           className="-ml-1 rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"><Menu className="size-5" /></button>
-        <WorkspaceBreadcrumb current={currentPage[pathname] || "工作台"} />
+        <WorkspaceBreadcrumb
+          parents={breadcrumbDetail ? [{ label: pageTitle, to: pathname }] : undefined}
+          current={breadcrumbDetail || pageTitle}
+        />
       </header>
       <main className="w-full px-4 py-6 sm:px-7 sm:py-8">
         {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-xs text-red-600">{error}</p>}
-        <Outlet context={{ setWorkspaceBusy }} />
+        <Outlet context={{ setWorkspaceBusy, setBreadcrumbDetail }} />
       </main>
     </div>
     {mobileOpen && <MobileNavigation

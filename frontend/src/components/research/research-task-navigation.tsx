@@ -17,11 +17,21 @@ const tasks = [
 ] as const;
 
 export function ResearchTaskNavigation({ task, onModeChange, disabled }: Props) {
-  return <nav aria-label="选择研究任务" className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-slate-50/80 p-1.5">
+  return <nav aria-label="选择研究任务" className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200/90 bg-slate-50/90 p-1.5">
     {tasks.map(({ id, title, detail, icon: Icon, href }) => {
       const active = task === id;
-      const className = cn("flex min-w-0 items-center justify-center gap-2 rounded-xl px-2 py-3 text-left text-slate-500 transition-colors sm:justify-start sm:px-4", active ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/70" : "hover:bg-white hover:text-slate-800", disabled && "pointer-events-none opacity-50");
-      const content = <><Icon className="size-4 shrink-0 sm:size-5" /><span><span className="block text-xs font-semibold sm:text-sm">{title}</span><span className="mt-1 hidden text-[11px] font-normal text-slate-500 sm:block">{detail}</span></span></>;
+      const className = cn(
+        "flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-center transition-[background-color,color,box-shadow] duration-150 sm:flex-row sm:justify-start sm:gap-2.5 sm:px-4 sm:py-3 sm:text-left",
+        active ? "bg-white text-blue-700 shadow-xs ring-1 ring-blue-200/70" : "text-slate-600 hover:bg-white/80 hover:text-slate-900",
+        disabled && "pointer-events-none opacity-50",
+      );
+      const content = <>
+        <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg sm:size-8", active ? "bg-blue-50 text-blue-600" : "bg-slate-200/60 text-slate-500")}><Icon className="size-4" /></span>
+        <span className="min-w-0">
+          <span className="block whitespace-nowrap text-xs font-semibold sm:text-sm">{title}</span>
+          <span className="mt-0.5 hidden truncate text-xs font-normal text-slate-500 sm:block">{detail}</span>
+        </span>
+      </>;
       return id !== "comparison" && onModeChange
         ? <button key={id} type="button" disabled={disabled} aria-pressed={active} onClick={() => onModeChange(id)} className={className}>{content}</button>
         : <Link key={id} to={href} aria-current={active ? "page" : undefined} aria-disabled={disabled} tabIndex={disabled ? -1 : undefined} className={className}>{content}</Link>;

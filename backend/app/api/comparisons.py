@@ -1,13 +1,16 @@
 """HTTP endpoints for paper and local-run evidence comparison."""
 
 import asyncio
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from sqlmodel import Session
 from starlette.requests import Request
 
 from app.api.deps import CurrentUser, SessionDep
 from app.application.service.comparison import ComparisonService
+from app.core.config import settings
 from app.domain.comparison import (
     ComparisonConflict,
     ComparisonNotFound,
@@ -16,8 +19,13 @@ from app.domain.comparison import (
 )
 from app.domain.research import DocumentNotFound, ProviderNotConfigured
 from app.infrastructure.agents.comparison import extract_evidence
+from app.infrastructure.chart_files import LocalChartFiles
 from app.infrastructure.uow.comparison import SqlComparisonUnitOfWork
 from app.schemas.comparison import (
+    ChartComparison,
+    ChartCsvResult,
+    ChartPaperRows,
+    ChartRunImageUpload,
     ComparisonCreate,
     ComparisonPublic,
     ComparisonSourceChunk,
@@ -42,6 +50,7 @@ def comparison_service(session: Session) -> ComparisonService:
     return ComparisonService(
         lambda: SqlComparisonUnitOfWork(Session(bind), owns_session=True),
         extract_evidence,
+        LocalChartFiles(settings.upload_dir),
     )
 
 
@@ -98,6 +107,84 @@ def get_comparison_source_chunks(
         raise _http_error(error) from error
 
 
+@router.put("/{comparison_id}/chart", response_model=ComparisonPublic)
+def update_comparison_chart(
+    comparison_id: int, payload: ChartComparison, user: CurrentUser, session: SessionDep,
+):
+    try:
+        return comparison_service(session).update_chart(
+            int(user.id), comparison_id,
+            payload.model_dump(exclude_none=True, exclude={"view"}),
+        )
+    except (ComparisonNotFound, ComparisonConflict, ValueError) as error:
+        raise _http_error(error) from error
+
+
+@router.get("/{comparison_id}/chart/paper-page")
+def get_comparison_paper_page(
+    comparison_id: int, user: CurrentUser, session: SessionDep,
+    page: int = Query(default=1, ge=1),
+):
+    try:
+        image = comparison_service(session).render_paper_page(int(user.id), comparison_id, page)
+        return Response(content=image, media_type="image/png")
+    except (ComparisonNotFound, ValueError) as error:
+        raise _http_error(error) from error
+
+
+@router.post("/{comparison_id}/chart/run-image", response_model=ChartRunImageUpload)
+async def upload_comparison_run_image(
+    comparison_id: int, user: CurrentUser, session: SessionDep,
+    upload: Annotated[UploadFile, File()],
+):
+    data = await upload.read(5 * 1024 * 1024 + 1)
+    try:
+        return comparison_service(session).upload_run_image(
+            int(user.id), comparison_id, upload.filename or "image",
+            upload.content_type or "", data,
+        )
+    except (ComparisonNotFound, ValueError) as error:
+        raise _http_error(error) from error
+
+
+@router.get("/{comparison_id}/chart/run-image")
+def get_comparison_run_image(
+    comparison_id: int, user: CurrentUser, session: SessionDep,
+    stored_name: str | None = Query(default=None, max_length=255),
+):
+    try:
+        image, media_type = comparison_service(session).read_run_image(
+            int(user.id), comparison_id, stored_name,
+        )
+        return Response(content=image, media_type=media_type)
+    except (ComparisonNotFound, ValueError) as error:
+        raise _http_error(error) from error
+
+
+@router.post("/{comparison_id}/chart/run-csv", response_model=ChartCsvResult)
+async def parse_comparison_run_csv(
+    comparison_id: int, user: CurrentUser, session: SessionDep,
+    upload: Annotated[UploadFile, File()],
+):
+    data = await upload.read(1024 * 1024 + 1)
+    try:
+        return comparison_service(session).parse_run_csv(
+            int(user.id), comparison_id, upload.filename or "data.csv", data,
+        )
+    except (ComparisonNotFound, ValueError) as error:
+        raise _http_error(error) from error
+
+
+@router.post("/{comparison_id}/chart/paper-rows", response_model=ChartPaperRows)
+def extract_comparison_paper_rows(
+    comparison_id: int, user: CurrentUser, session: SessionDep,
+):
+    try:
+        return comparison_service(session).extract_paper_rows(int(user.id), comparison_id)
+    except (ComparisonNotFound, ValueError) as error:
+        raise _http_error(error) from error
+
+
 @router.post("", status_code=201, response_model=ComparisonPublic)
 async def create_comparison(
     request: Request, payload: ComparisonCreate, user: CurrentUser, session: SessionDep,
@@ -105,6 +192,7 @@ async def create_comparison(
     operation = asyncio.create_task(comparison_service(session).create(
         int(user.id), payload.paper_document_id,
         payload.run_document_id, payload.provider_id, payload.metric,
+        payload.target.model_dump(exclude_none=True) if payload.target else None,
     ))
     disconnect_monitor = asyncio.create_task(_cancel_on_disconnect(request, operation))
     try:

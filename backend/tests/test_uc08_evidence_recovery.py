@@ -135,6 +135,7 @@ def test_bare_top_one_label_needs_the_source_definition_before_it_counts():
     }
     run = {
         "metric": Evidence("top-1 accuracy", "Metric: top-1 accuracy", 8),
+        "unit": Evidence("%", "Value: 72.0%", 8),
         "value": Evidence("72.0%", "Value: 72.0%", 8),
     }
     assert statuses(paper, run)["metric"] == "unknown"
@@ -482,8 +483,10 @@ def as_dict(field):
         ),
         pytest.param(
             {"metric": Evidence("top-1 accuracy", "top-1 accuracy", 1),
+             "unit": Evidence("%", "top-1 accuracy (%)", 1),
              "value": Evidence("81.3", "paper 81.3", 1)},
             {"metric": Evidence("top-1 acc.", "top-1 acc.", 2),
+             "unit": Evidence("%", "run 81.3%", 2),
              "value": Evidence("81.3%", "run 81.3%", 2)},
             "aligned", id="same-metric",
         ),

@@ -140,7 +140,7 @@ def test_legacy_upgrade_downgrade_and_reupgrade_preserve_data(monkeypatch):
 
             def verify_new_defaults():
                 assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
-                    "0011_research_comparisons",
+                    "0013_comparison_chart",
                 )
                 assert connection.execute(
                     "SELECT sources,events,usage,run_id,status FROM message"
@@ -151,7 +151,7 @@ def test_legacy_upgrade_downgrade_and_reupgrade_preserve_data(monkeypatch):
                 assert {
                     "id", "user_id", "paper_document_id", "run_document_id",
                     "paper_name", "run_name", "provider_id", "metric", "status",
-                    "fields", "created_at", "conversation_id",
+                    "fields", "created_at", "conversation_id", "target", "comparability", "chart",
                 } <= set(columns("comparison_record"))
                 assert connection.execute(
                     "SELECT DISTINCT provider_type FROM api_provider"
@@ -241,6 +241,9 @@ def test_existing_checks_are_backfilled_into_owned_history_without_changing_snap
                 "provider_id,metric,status,fields,created_at FROM comparison_record ORDER BY id"
             ).fetchall()
             assert migrated == original
+            assert connection.execute(
+                "SELECT target, comparability, chart FROM comparison_record ORDER BY id"
+            ).fetchall() == [(None, None, None), (None, None, None)]
             histories = connection.execute(
                 "SELECT r.user_id,c.user_id,r.created_at=c.created_at,c.title "
                 "FROM comparison_record r JOIN conversation c ON c.id=r.conversation_id"

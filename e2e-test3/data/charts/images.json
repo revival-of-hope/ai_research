@@ -1,0 +1,21 @@
+{
+  "images": {
+    "paper": {
+      "page_number": 1,
+      "figure_label": "Figure 1(b)",
+      "crop": {
+        "x": 0.5500000260277852,
+        "y": 0.07999998793249923,
+        "width": 0.3999999479444296,
+        "height": 0.4699999919549995
+      },
+      "note": "论文第 1 页右侧 Figure 1(b)，数值以 Table 1 为准。"
+    },
+    "run": {
+      "filename": "author-epochs.png",
+      "note": "作者训练日志图，横轴为 Epoch；与论文 MACs 图只并排查看。"
+    }
+  },
+  "series": null,
+  "view": null
+}

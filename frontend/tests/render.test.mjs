@@ -195,7 +195,10 @@ test("UC08 evidence review presents both selected sources, a field table and ori
     ],
   };
   const markup = renderToStaticMarkup(createElement(MemoryRouter, null,
-    createElement(ComparisonReview, { comparison, onBack() {}, onEdit() {}, onReview() {}, onConfirm() {}, busy: false })));
+    createElement(ComparisonReview, {
+      comparison, onBack() {}, onEdit() {}, onReview() {}, onConfirm() {},
+      onChartChange() {}, onChartSave() {}, busy: false,
+    })));
   assert.match(markup, /本次使用的资料/);
   assert.match(markup, /paper.pdf/);
   assert.match(markup, /run.md/);
@@ -208,6 +211,40 @@ test("UC08 evidence review presents both selected sources, a field table and ori
   assert.match(markup, /标记未解决/);
   assert.match(markup, /确认并保存摘要/);
   assert.match(markup, /disabled=""/);
+});
+
+test("UC08 review shows the four-level verdict, reference delta and chart comparison", () => {
+  const comparison = {
+    id: 9, metric: "top-1 accuracy", paper_name: "paper.pdf", run_name: "run.md",
+    paper_document_id: 1, run_document_id: 2, status: "pending",
+    comparability: {
+      status: "questionable",
+      reasons: [{ field: "seed", kind: "uncertain", message: "随机种子信息尚未确认。" }],
+      numeric: {
+        paper_value: "82.7%", run_value: "82.742%", unit: "percent",
+        metric_direction: "higher_is_better", delta: "+0.042",
+        delta_unit: "percentage_points", mode: "reference", note: "",
+      },
+    },
+    fields: [
+      { key: "value", label: "指标数值",
+        paper: { value: "82.7%", excerpt: "82.7%", chunk_id: 1 },
+        run: { value: "82.742%", excerpt: "82.742%", chunk_id: 2 },
+        status: "mismatch", review_status: "pending", note: "" },
+    ],
+  };
+  const markup = renderToStaticMarkup(createElement(MemoryRouter, null,
+    createElement(ComparisonReview, {
+      comparison, onBack() {}, onEdit() {}, onReview() {}, onConfirm() {},
+      onChartChange() {}, onChartSave() {}, busy: false,
+    })));
+  assert.match(markup, /核心条件已确认，次要信息仍存疑/);
+  assert.match(markup, /疑点/);
+  assert.match(markup, /参考差值/);
+  assert.match(markup, /\+0\.042/);
+  assert.match(markup, /图表对照/);
+  assert.match(markup, /原图并排/);
+  assert.match(markup, /表格 \/ CSV 重绘/);
 });
 
 

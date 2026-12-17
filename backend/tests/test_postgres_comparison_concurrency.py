@@ -20,6 +20,7 @@ from app.core.config import settings
 from app.domain.comparison import (
     ComparisonConflict,
     Evidence,
+    assess_comparability,
     build_fields,
     confirm_fields,
     field_dicts,
@@ -117,6 +118,7 @@ def test_stale_field_edit_cannot_overwrite_a_committed_confirmation(monkeypatch)
                     confirm_fields(reviewed)
                     uow.comparisons.update(
                         user_id, record_id, field_dicts(reviewed), "confirmed",
+                        assess_comparability(reviewed),
                     )
                     locked.set()
                     if not allow_confirmation_commit.wait(timeout=10):

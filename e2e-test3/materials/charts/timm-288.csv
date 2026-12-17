@@ -1,0 +1,5 @@
+model,img_size,top1_pct,checkpoint,source_line
+MambaOut-Base,288,84.730,mambaout_base.in1k,310
+MambaOut-Small,288,84.512,mambaout_small.in1k,338
+MambaOut-Tiny,288,83.452,mambaout_tiny.in1k,523
+MambaOut-Femto,288,79.912,mambaout_femto.in1k,1050

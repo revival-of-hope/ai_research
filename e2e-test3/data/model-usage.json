@@ -1,0 +1,58 @@
+[
+  {
+    "side": "run",
+    "requests": 1,
+    "input": 923,
+    "output": 204,
+    "cached_read": 0,
+    "cached_write": 0
+  },
+  {
+    "side": "run",
+    "requests": 1,
+    "input": 923,
+    "output": 229,
+    "cached_read": 0,
+    "cached_write": 0
+  },
+  {
+    "side": "run",
+    "requests": 1,
+    "input": 922,
+    "output": 229,
+    "cached_read": 0,
+    "cached_write": 0
+  },
+  {
+    "side": "run",
+    "requests": 1,
+    "input": 923,
+    "output": 285,
+    "cached_read": 0,
+    "cached_write": 0
+  },
+  {
+    "side": "run",
+    "requests": 1,
+    "input": 927,
+    "output": 231,
+    "cached_read": 768,
+    "cached_write": 0
+  },
+  {
+    "side": "run",
+    "requests": 1,
+    "input": 923,
+    "output": 229,
+    "cached_read": 0,
+    "cached_write": 0
+  },
+  {
+    "side": "run",
+    "requests": 1,
+    "input": 923,
+    "output": 285,
+    "cached_read": 768,
+    "cached_write": 0
+  }
+]

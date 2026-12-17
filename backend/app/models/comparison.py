@@ -20,6 +20,9 @@ class ComparisonRecord(SQLModel, table=True):
     run_name: str = Field(max_length=255)
     provider_id: int | None = None
     metric: str = Field(max_length=120)
+    target: dict | None = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
+    comparability: dict | None = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
+    chart: dict | None = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
     status: str = Field(default="pending", max_length=20)
     fields: list[dict] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     created_at: datetime = Field(default_factory=utcnow, index=True)

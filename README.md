@@ -1,6 +1,12 @@
 # 研知 Research
 
 自托管的研究工作台，把快速问答、深度研究和实验核验放在一起。使用 FastAPI、Pydantic AI、PostgreSQL 与 React，模型调用统一使用 **Responses API**。
+## 团队成员
+| 姓名   | 学号    |
+| :----- | :------ |
+| 李胤龙 | 2453195 |
+| 熊庭楷 | 2453721 |
+| 周禹佟 | 2453727 |
 
 ## 快速启动
 
@@ -12,14 +18,14 @@ docker compose up --build -d
 
 无需先运行密钥脚本，也无需创建 `.env`。首次启动会迁移数据库、初始化管理员，随机生成 JWT 与 API key 加密密钥，并保存于 uploads 持久卷的 `.local-secrets.json`。重启和重建容器继续使用同一组密钥。
 
-| 入口 | 地址 / 默认值 |
-| --- | --- |
-| 工作台 | http://localhost:8080 |
-| API 文档 | http://localhost:8080/api/docs |
-| 健康检查 | http://localhost:8080/api/health |
-| Adminer | http://localhost:8081 |
+| 入口       | 地址 / 默认值                                  |
+| ---------- | ---------------------------------------------- |
+| 工作台     | http://localhost:8080                          |
+| API 文档   | http://localhost:8080/api/docs                 |
+| 健康检查   | http://localhost:8080/api/health               |
+| Adminer    | http://localhost:8081                          |
 | 初始管理员 | `admin@example.com` / `administrator-password` |
-| 开发数据库 | 库名、用户名、密码均为 `research` |
+| 开发数据库 | 库名、用户名、密码均为 `research`              |
 
 **默认账户和数据库密码仅供开发。生产环境必须重新配置数据库密码、管理员账户、JWT_SECRET、ENCRYPTION_KEY，启用 HTTPS 和安全 cookie。** 配置项及注释见 [.env.example](.env.example)。需要覆盖默认值时才复制为 `.env`；已有 `.env` 继续优先生效。初始化不会重设已存在管理员的密码。
 
@@ -31,13 +37,13 @@ docker compose up --build -d
 2. 填写 API key，点击「获取可用模型」读取该账户的 Models API 列表。此步骤不会发送模型生成请求。
 3. 保存预设，在研究输入框选择使用。可选的「测试连接」会发送一次小型生成请求，可能产生服务商费用；它只检查基本连接和正文响应。
 
-| 提供方 | 默认 API 根地址 | 说明 |
-| --- | --- | --- |
-| OpenAI | `https://api.openai.com/v1` | Responses |
-| DeepSeek | `https://api.deepseek.com` | 官方原生 Responses；推荐 `deepseek-flash`、`deepseek-v4-pro` |
-| Qwen | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 百炼 Responses；可改为密钥对应地域 / 工作空间地址 |
-| Claude | 用户填写 | 需要提供 Claude 模型且支持 Responses 的网关 |
-| 自定义 | 可修改 | 必须支持 Responses |
+| 提供方   | 默认 API 根地址                                     | 说明                                                         |
+| -------- | --------------------------------------------------- | ------------------------------------------------------------ |
+| OpenAI   | `https://api.openai.com/v1`                         | Responses                                                    |
+| DeepSeek | `https://api.deepseek.com`                          | 官方原生 Responses；推荐 `deepseek-flash`、`deepseek-v4-pro` |
+| Qwen     | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 百炼 Responses；可改为密钥对应地域 / 工作空间地址            |
+| Claude   | 用户填写                                            | 需要提供 Claude 模型且支持 Responses 的网关                  |
+| 自定义   | 可修改                                              | 必须支持 Responses                                           |
 
 Base URL 填 API 根路径，不包含 `/responses`、`/models` 等具体接口。推荐列表不代表账户已获授权；Models API 列表也不保证工具能力。研究需要模型支持函数工具与结构化输出。读取列表失败时保留推荐项并允许手填。Claude 原生 Messages 地址不能直接用于本项目。
 

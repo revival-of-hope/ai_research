@@ -129,6 +129,145 @@ def test_verified_fields_accepts_normalized_pdf_line_wrap_citations():
     assert _verified_fields(source, {"split": evidence}) == {"split": evidence}
 
 
+def test_verified_fields_keeps_metric_and_unit_when_excerpt_ends_on_hyphen():
+    source = {
+        "chunks": [{
+            "id": 32,
+            "content": (
+                "Table 5: Top1 accuracy (in %) of Vision Transformer on various datasets "
+                "when pre-trained on Im-\nageNet, ImageNet-21k or JFT300M."
+            ),
+        }],
+    }
+    values = {
+        "metric": Evidence(
+            "Top1 accuracy",
+            "Table 5: Top1 accuracy (in %) of Vision Transformer on various datasets "
+            "when pre-trained on Im-",
+            32,
+        ),
+        "unit": Evidence(
+            "%",
+            "Table 5: Top1 accuracy (in %) of Vision Transformer on various datasets "
+            "when pre-trained on Im-",
+            32,
+        ),
+    }
+    assert _verified_fields(source, values) == values
+
+
+def test_verified_fields_rejects_a_value_absent_from_its_excerpt():
+    source = {
+        "chunks": [{"id": 18, "content": "ImageNet results are reported in the paper."}],
+    }
+    assert _verified_fields(
+        source,
+        {"value": Evidence("99.9%", "ImageNet results are reported", 18)},
+    ) == {}
+
+
+def test_targeted_comparison_calls_only_the_run_extractor(client_db, monkeypatch):
+    client, _ = client_db
+    register(client, "targeted@example.com")
+    preset_id = provider(client)
+    paper_text = (
+        "Table 1. Classification accuracy on ImageNet-1K.\n"
+        "Model Top-1 Acc.\n"
+        "ResNet-50 76.3%\n"
+    )
+    run_text = (
+        "Model: ResNet-50\nDataset: ImageNet-1K\nSplit: validation\n"
+        "Training: ImageNet-1K only\nPreprocessing: 10-crop\n"
+        "Metric: top-1 accuracy\nUnit: percent\nValue: 76.1%\n"
+    )
+    paper = upload(client, "paper.md", paper_text)
+    run = upload(client, "run.md", run_text)
+    calls = []
+
+    async def extract(_, source, metric):
+        calls.append(source["id"])
+        chunk = source["chunks"][0]
+        assert source["id"] == run
+        return {
+            "dataset": Evidence("ImageNet-1K", "Dataset: ImageNet-1K", chunk["id"]),
+            "split": Evidence("validation", "Split: validation", chunk["id"]),
+            "model": Evidence("ResNet-50", "Model: ResNet-50", chunk["id"]),
+            "training": Evidence("ImageNet-1K only", "Training: ImageNet-1K only", chunk["id"]),
+            "preprocessing": Evidence("10-crop", "Preprocessing: 10-crop", chunk["id"]),
+            "metric": Evidence("top-1 accuracy", "Metric: top-1 accuracy", chunk["id"]),
+            "unit": Evidence("percent", "Unit: percent", chunk["id"]),
+            "value": Evidence("76.1%", "Value: 76.1%", chunk["id"]),
+        }
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    response = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper,
+        "run_document_id": run,
+        "provider_id": preset_id,
+        "metric": "top-1 accuracy",
+        "target": {"model": "ResNet-50", "table": "Table 1", "qualifier": "ImageNet"},
+    })
+    assert response.status_code == 201, response.text
+    assert calls == [run]
+    payload = response.json()
+    fields = {field["key"]: field for field in payload["fields"]}
+    assert fields["value"]["paper"]["value"] == "76.3%"
+    assert fields["value"]["run"]["value"] == "76.1%"
+
+
+def test_comparison_rechecks_confirmed_value_after_metric_edit(client_db, monkeypatch):
+    client, _ = client_db
+    register(client, "metric-review@example.com")
+    preset_id = provider(client)
+    text = "top-1 accuracy: 81.3%. top-1 error: 18.7%."
+    paper = upload(client, "paper.md", text)
+    run = upload(client, "run.md", text)
+
+    async def extract(_, source, metric):
+        return {
+            key: Evidence(value, "top-1 accuracy: 81.3%", source["chunks"][0]["id"])
+            for key, value in (("metric", "top-1 accuracy"), ("unit", "%"), ("value", "81.3%"))
+        }
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    created = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper, "run_document_id": run, "provider_id": preset_id,
+        "metric": "top-1 accuracy",
+    })
+    assert created.status_code == 201, created.text
+    initial = created.json()
+    path = f"/api/research/comparisons/{initial['id']}"
+    fields = {field["key"]: field for field in initial["fields"]}
+    assert fields["value"]["status"] == "aligned"
+    assert initial["comparability"]["status"] == "insufficient"
+    reviews = [
+        {"key": key, "paper_value": field["paper"]["value"], "run_value": field["run"]["value"],
+         "review_status": "unresolved" if field["status"] == "unknown" else "confirmed"}
+        for key, field in fields.items()
+    ]
+    assert client.patch(path, json={"updates": reviews}).status_code == 200
+
+    metric_review = {
+        "key": "metric", "paper_value": "top-1 error", "run_value": "top-1 accuracy",
+        "paper_source": {
+            "chunk_id": fields["metric"]["paper"]["chunk_id"],
+            "excerpt": "top-1 error: 18.7%",
+        },
+        "review_status": "confirmed",
+    }
+    assert client.patch(path, json={"updates": [metric_review], "confirm": True}).status_code == 409
+    persisted = {item["key"]: item for item in client.get(path).json()["fields"]}
+    assert persisted["value"]["review_status"] == "confirmed"
+    assert persisted["metric"]["paper"]["value"] == "top-1 accuracy"
+
+    updated = client.patch(path, json={"updates": [metric_review]})
+    assert updated.status_code == 200, updated.text
+    payload = updated.json()
+    value = next(field for field in payload["fields"] if field["key"] == "value")
+    assert (value["status"], value["review_status"]) == ("unknown", "pending")
+    assert payload["comparability"]["status"] == "conflict"
+
+
 def test_comparison_review_confirmation_and_tenant_isolation(client_db, monkeypatch):
     from app.domain.comparison import Evidence
 

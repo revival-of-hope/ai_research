@@ -41,7 +41,7 @@ docker compose up --build -d
 
 Base URL 填 API 根路径，不包含 `/responses`、`/models` 等具体接口。推荐列表不代表账户已获授权；Models API 列表也不保证工具能力。研究需要模型支持函数工具与结构化输出。读取列表失败时保留推荐项并允许手填。Claude 原生 Messages 地址不能直接用于本项目。
 
-API key 在服务端使用 Fernet 加密，已保存密钥不会回显。快速问答与深度研究都默认发送 `reasoning.effort=medium`，无需勾选模型推理或选择强度。详细资料与报错排查见 [提供方配置](docs/providers.md)。
+API key 在服务端使用 Fernet 加密，已保存密钥不会回显。快速问答与深度研究都默认发送 `reasoning.effort=medium`，无需勾选模型推理或选择强度。
 
 DeepSeek 深度研究的计划、笔记和审阅使用 Responses 原生 JSON Schema 输出；搜索与子任务仍通过真实函数工具执行，输出由 Pydantic 校验。
 
@@ -54,13 +54,13 @@ DeepSeek 深度研究的计划、笔记和审阅使用 Responses 原生 JSON Sch
 - 深度研究使用主管计划、并行研究者、受预算约束的子任务派生、证据审阅与流式报告。模式切换、协作规模和层级设置集中在左侧边栏，正文与输入区共享更宽的阅读空间。
 - 联网搜索使用 DeepSeek 官方 Search 或 OpenAI Responses 原生 web_search，不再依赖第三方匿名搜索引擎。保留搜索开关与来源引用；模型生成的搜索摘要明确标识，不当作网页原文。
 - TXT、Markdown、CSV、DOCX、文本 PDF 上传和中英文词法检索；只读取本人明确选择且处理完成的资料。暂不支持 OCR、扫描件、图片和 XLSX。
-- 实验核验：选择论文与本地运行摘要，核对实验条件和结果、查看原文、修改内容并逐项确认。与问答共用资料、模型和历史；详见 [使用说明](docs/guide.md)。
+- 实验核验：选择论文与本地运行摘要，核对实验条件和结果、查看原文、修改内容并逐项确认。与问答共用资料、模型和历史；操作流程见 [项目报告](docs/研知Research_项目报告.doc) 第3节。
 - 会话、每轮来源、公开活动、状态与已报告 token 用量持久化；支持停止、编辑重试、历史搜索、重命名和 Markdown 导出。
 - 不展示或持久保存模型的私密思考过程；失败与取消不会伪装成成功报告。
 
 运行与当前 SSE 请求绑定，离开页面或连接断开会取消；暂不支持进程崩溃后的自动续跑。用量来自上游已返回的 usage，不等同服务商账单。单次研究不再设置请求、搜索、工具调用次数或累计 token 配额，仍保留并发、协作规模、超时和取消。
 
-DeepSeek Search 按独立搜索请求计费，适用于 `deepseek-flash`；OpenAI 深度研究的独立搜索会额外调用一次模型，已纳入请求和 token 用量统计。快速问答的 OpenAI 搜索随同一次 Responses 调用执行。只有开启联网时才启用搜索；未接入官方搜索的提供方可关闭联网使用。[官方搜索契约与限制](docs/search.md)
+DeepSeek Search 按独立搜索请求计费，适用于 `deepseek-flash`；OpenAI 深度研究的独立搜索会额外调用一次模型，已纳入请求和 token 用量统计。快速问答的 OpenAI 搜索随同一次 Responses 调用执行。只有开启联网时才启用搜索；未接入官方搜索的提供方可关闭联网使用。
 
 ## 本地开发
 
@@ -103,11 +103,11 @@ npm run build
 
 [GitHub Actions CI](.github/workflows/ci.yml) 在 push / pull request 时运行后端检查、测试与前端构建。后端 job 使用 PostgreSQL 17 独立空库验证旧版数据升级、降级和再次升级。本地设置 `TEST_POSTGRES_URL` 可执行同样的迁移测试；未设置时有一项 skip。该测试拒绝非空库，**不要指向业务数据库**。
 
-当前检查与历史评估统一整理在 [验证记录](docs/verification.md)。操作流程见 [使用说明](docs/guide.md)，开发契约见 [架构与 API](docs/architecture.md)，后续改动建议见 [下一步修改建议](docs/next-steps.md)。
+设计、操作流程、验证结果和后续计划统一整理在 [项目报告](docs/研知Research_项目报告.doc)。
 
 ## 升级与生产配置
 
-升级前备份数据库、uploads 卷及原 `.env`。保留原 `ENCRYPTION_KEY`，否则旧 API key 无法解密。`0001`–`0010` 历史迁移保持不变；新增 `0011_research_comparisons` 将已有实验核验记录接入统一历史，保留核验内容、人工修改与确认状态。账户、资料所有权、历史会话及原有模型预设不重置。升级步骤与兼容接口见 [架构说明](docs/architecture.md)。
+升级前备份数据库、uploads 卷及原 `.env`，并保留原 `ENCRYPTION_KEY`。实验核验通过 `0011_research_comparisons` 接入统一历史，通过 `0012_comparison_target` 为新记录保存论文目标和可比性判断。旧核验快照沿用原来的内容和复核状态。迁移设计与兼容说明见 [项目报告](docs/研知Research_项目报告.doc) 第2、3节。
 
 显式环境密钥优先于自动文件。多进程首次启动使用文件锁及原子写入，共享同一组随机密钥；文件损坏时要求恢复，避免静默换钥。备份数据库时同时备份密钥文件或显式环境配置。
 
@@ -131,3 +131,12 @@ frontend/src/lib/               API、流解析、表单及历史恢复
 ```
 
 后续开发遵循 [AGENTS.md](AGENTS.md)，复用本地 DDD / Pydantic AI skill 与必要参考。领域层独立于 FastAPI、SQLModel、Pydantic AI。未经任务授权，不推送、部署或调用付费模型。
+
+## 课程提交材料
+
+`docs` 仅保留四份最终文件，报告已合并500词英文摘要和设计图：
+
+- [项目报告（Word DOC）](docs/研知Research_项目报告.doc)
+- [三人汇报讲稿（Word DOC）](docs/研知Research_汇报讲稿.doc)
+- [27页课程汇报（PPTX）](docs/研知Research_课程汇报.pptx)
+- [备用演示（MP4）](docs/研知Research_备用演示.mp4)

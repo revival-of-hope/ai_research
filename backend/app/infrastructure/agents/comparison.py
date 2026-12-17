@@ -108,6 +108,7 @@ async def extract_evidence(
         chunks = {chunk["id"]: chunk["content"] for chunk in document["chunks"]}
         prompt = json.dumps({
             "metric": metric,
+            **({"paper_target": document["target"]} if document.get("target") else {}),
             "fields": FIELD_LABELS,
             "document": document["filename"],
             "chunks": document["chunks"],
@@ -123,7 +124,7 @@ async def extract_evidence(
         started = time.monotonic()
         async with asyncio.timeout(120):
             verified, candidates = await _run_extraction(
-                agent, prompt, chunks, model_settings,
+                agent, prompt, chunks, model_settings, side, document["id"],
             )
             if not candidates and time.monotonic() - started < _EMPTY_RETRY_BUDGET:
                 # An empty field list is still valid JSON, so the model layer does not
@@ -131,8 +132,16 @@ async def extract_evidence(
                 remaining = max(20, 100 - (time.monotonic() - started))
                 verified, _ = await _run_extraction(
                     agent, prompt, chunks, {**model_settings, "timeout": remaining},
+                    side, document["id"],
                 )
-        _fill_explicit_conditions(verified, document["chunks"], metric, side=side)
+        proposed_keys = set(verified)
+        if side == "run" or not document.get("target"):
+            _fill_explicit_conditions(verified, document["chunks"], metric, side=side)
+        logger.info(
+            "UC08 extraction side=%s document_id=%s elapsed_ms=%d model_fields=%s recovered_fields=%s",
+            side, document["id"], round((time.monotonic() - started) * 1000),
+            sorted(proposed_keys), sorted(verified.keys() - proposed_keys),
+        )
         return verified
     except Exception as error:  # noqa: BLE001 - prevent leaking upstream credentials and response bodies.
         # Never log the request, response body, key or original exception text.
@@ -149,9 +158,17 @@ async def extract_evidence(
 
 async def _run_extraction(
     agent: Agent, prompt: str, chunks: dict[int, str], model_settings: dict,
+    side: str, document_id: int,
 ) -> tuple[dict[str, Evidence], int]:
     """One model call; local source matching decides which candidates survive."""
     response = await agent.run(prompt, model_settings=model_settings)
+    usage = response.usage
+    logger.info(
+        "UC08 model usage side=%s document_id=%d requests=%d "
+        "input=%d output=%d cached_read=%d cached_write=%d",
+        side, document_id, usage.requests, usage.input_tokens, usage.output_tokens,
+        usage.cache_read_tokens, usage.cache_write_tokens,
+    )
     verified: dict[str, Evidence] = {}
     candidates = sorted(
         response.output.fields,

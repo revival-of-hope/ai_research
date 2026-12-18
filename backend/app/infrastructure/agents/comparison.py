@@ -24,12 +24,14 @@ from app.domain.comparison import (
 )
 from app.domain.research import ProviderConfig
 from app.infrastructure.agents.errors import provider_error_message
-from app.infrastructure.agents.settings import responses_settings
+from app.infrastructure.agents.settings import (
+    model_request_timeout,
+    research_timeout,
+    responses_settings,
+    unrestricted_usage_limits,
+)
 
 logger = logging.getLogger(__name__)
-
-# Only retry an empty extraction while a useful second call still fits the budget.
-_EMPTY_RETRY_BUDGET = 45.0
 
 
 class ExtractedValue(BaseModel):
@@ -90,7 +92,7 @@ async def extract_evidence(
     client = AsyncOpenAI(
         base_url=provider.base_url,
         api_key=provider.api_key,
-        http_client=httpx.AsyncClient(timeout=90, follow_redirects=False),
+        http_client=httpx.AsyncClient(timeout=model_request_timeout(), follow_redirects=False),
         max_retries=0,
     )
     native = provider.provider_type == "deepseek" or urlparse(provider.base_url).hostname == "api.deepseek.com"
@@ -113,25 +115,17 @@ async def extract_evidence(
             "document": document["filename"],
             "chunks": document["chunks"],
         }, ensure_ascii=False)
-        model_settings = {
-            "max_tokens": 2700, "timeout": 90,
-            **responses_settings(),
-        }
-        if native:
-            # DeepSeek counts reasoning tokens against max_output_tokens; reserve
-            # the response budget for the structured evidence object.
-            model_settings["openai_reasoning_effort"] = "none"
+        model_settings = {"timeout": model_request_timeout(), **responses_settings()}
         started = time.monotonic()
-        async with asyncio.timeout(120):
+        async with asyncio.timeout(research_timeout()):
             verified, candidates = await _run_extraction(
                 agent, prompt, chunks, model_settings, side, document["id"],
             )
-            if not candidates and time.monotonic() - started < _EMPTY_RETRY_BUDGET:
+            if not candidates:
                 # An empty field list is still valid JSON, so the model layer does not
-                # retry it; ask once more while the shared budget allows.
-                remaining = max(20, 100 - (time.monotonic() - started))
+                # retry it; ask once more within the same configured deadline.
                 verified, _ = await _run_extraction(
-                    agent, prompt, chunks, {**model_settings, "timeout": remaining},
+                    agent, prompt, chunks, model_settings,
                     side, document["id"],
                 )
         proposed_keys = set(verified)
@@ -161,7 +155,9 @@ async def _run_extraction(
     side: str, document_id: int,
 ) -> tuple[dict[str, Evidence], int]:
     """One model call; local source matching decides which candidates survive."""
-    response = await agent.run(prompt, model_settings=model_settings)
+    response = await agent.run(
+        prompt, model_settings=model_settings, usage_limits=unrestricted_usage_limits()
+    )
     usage = response.usage
     logger.info(
         "UC08 model usage side=%s document_id=%d requests=%d "

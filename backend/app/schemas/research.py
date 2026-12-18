@@ -5,10 +5,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ResearchRequest(BaseModel):
-    question: str = Field(min_length=2, max_length=20_000)
+    question: str = Field(min_length=1)
     provider_id: int | None = None
     conversation_id: int | None = None
-    document_ids: list[int] = Field(default_factory=list, max_length=30)
+    document_ids: list[int] = Field(default_factory=list)
     web_search: bool = False
     mode: Literal["quick", "deep"] = "deep"
     max_agents: int = Field(default=3, ge=1, le=6)

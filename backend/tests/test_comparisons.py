@@ -729,7 +729,7 @@ def test_pair_deadline_returns_gateway_timeout_without_saving(client_db, monkeyp
             cancelled.append(source["id"])
 
     monkeypatch.setattr(
-        "app.application.service.comparison.COMPARISON_EXTRACTION_TIMEOUT_SECONDS", 0.01,
+        "app.api.comparisons.settings.research_timeout_seconds", 0.01,
     )
     monkeypatch.setattr("app.api.comparisons.extract_evidence", slow_extract)
     response = client.post("/api/research/comparisons", json={
@@ -765,7 +765,7 @@ def test_pair_extraction_runs_both_sources_within_one_deadline(client_db, monkey
         return {}
 
     monkeypatch.setattr(
-        "app.application.service.comparison.COMPARISON_EXTRACTION_TIMEOUT_SECONDS", 0.5,
+        "app.api.comparisons.settings.research_timeout_seconds", 0.5,
     )
     monkeypatch.setattr("app.api.comparisons.extract_evidence", wait_for_pair)
     response = client.post("/api/research/comparisons", json={
@@ -864,7 +864,8 @@ def test_deepseek_extractor_uses_prompted_json_responses_and_fails_closed(monkey
         assert payload["text"]["format"]["type"] == "json_object"
         assert payload.get("tools", []) == []
         assert payload["store"] is False
-        assert payload["reasoning"] == {"effort": "none"}
+        assert payload["reasoning"] == {"effort": "medium"}
+        assert "max_output_tokens" not in payload
         answer = {
             "fields": [{
                 "key": "split", "value": "test2017",

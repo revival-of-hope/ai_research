@@ -6,7 +6,6 @@ from sqlmodel import Session, select
 from app.models.documents import DocumentChunk, SourceDocument
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9_.+-]*|[\u3400-\u9fff]+")
-MAX_CANDIDATE_CHUNKS = 4_000
 
 
 def _fold(value: str) -> str:
@@ -52,8 +51,7 @@ def retrieve_chunks(
             SourceDocument.status == "ready",
             DocumentChunk.document_id.in_(document_ids),
         )
-        .order_by(DocumentChunk.ordinal)
-        .limit(MAX_CANDIDATE_CHUNKS)
+        .order_by(DocumentChunk.document_id, DocumentChunk.ordinal, DocumentChunk.id)
     )
     rows = list(session.exec(statement).all())
     terms = _query_terms(query)

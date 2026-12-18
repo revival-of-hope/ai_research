@@ -25,6 +25,7 @@ from app.domain.research import (
     ResearchLimits,
 )
 from app.infrastructure.agents.research import PydanticResearchRunner
+from app.infrastructure.repo.research import SqlResearchRepository
 from app.infrastructure.uow.research import SqlResearchUnitOfWork
 from app.models.accounts import ApiProvider, User
 from app.models.conversations import Conversation, Message, ResearchRun
@@ -101,6 +102,49 @@ def service(database, model_map=None, *, limits=None):
     )
 
 
+def test_continuation_preserves_full_ordered_history_and_all_runs(database):
+    engine, user_id, other_id, provider_id = database
+    with Session(engine) as session:
+        conversation = Conversation(user_id=user_id, title="完整历史")
+        other_conversation = Conversation(user_id=other_id, title="其他用户")
+        session.add_all([conversation, other_conversation])
+        session.flush()
+        contents = ["FIRST_CONSTRAINT:" + "长" * 7_000 + ":LAST_FACT"]
+        contents.extend(f"message {index}" for index in range(8))
+        for index, content in enumerate(contents):
+            session.add(Message(
+                conversation_id=conversation.id,
+                role="user" if index % 2 == 0 else "assistant", content=content,
+                created_at=conversation.created_at,
+            ))
+        session.add(Message(
+            conversation_id=conversation.id, role="assistant", content="FAILED_OUTPUT",
+            status="failed", created_at=conversation.created_at,
+        ))
+        session.add(Message(
+            conversation_id=other_conversation.id, role="user", content="PRIVATE_MESSAGE",
+        ))
+        for index in range(55):
+            session.add(ResearchRun(
+                id=f"history-{index:02}", conversation_id=conversation.id, user_id=user_id,
+                provider_id=provider_id, question=f"question {index}", status="completed",
+                created_at=conversation.created_at,
+            ))
+        session.flush()
+        repository = SqlResearchRepository(session)
+        prepared = repository.start(user_id, ResearchCommand(
+            "续问", provider_id=provider_id, conversation_id=conversation.id,
+        ))
+        assert [message.content for message in prepared.history] == contents
+        runs = repository.runs(user_id, conversation.id)
+        assert len(runs) == 56
+        assert [run["id"] for run in runs[1:]] == [
+            f"history-{index:02}" for index in reversed(range(55))
+        ]
+        with pytest.raises(ConversationNotFound):
+            repository.runs(other_id, conversation.id)
+
+
 async def collect(workspace, prepared):
     return [item async for item in workspace.stream(prepared)]
 
@@ -146,7 +190,7 @@ def test_real_tools_delegate_children_share_collaboration_capacity_and_persist(d
     )
     done = events[-1].data
     assert done["usage"]["agents"] == 3
-    assert done["usage"]["searches"] == 4
+    assert done["usage"]["searches"] == 1  # Identical parent/child queries share one request.
     assert len(done["sources"]) == 1  # Duplicate URLs have a single stable citation label.
     with Session(database[0]) as session:
         run = session.get(ResearchRun, prepared.run_id)
@@ -196,10 +240,10 @@ def test_research_continues_beyond_old_api_and_sdk_limits_and_persists_usage(dat
     prepared = workspace.prepare(user_id, command)
     events = asyncio.run(collect(workspace, prepared))
     assert events[-1].type == "done", events[-1]
-    assert len(searches) == 56  # Initial evidence search plus 55 researcher tool calls.
+    assert len(searches) == 55  # No automatic initial search; this fixture requests 55 distinct queries.
     usage = events[-1].data["usage"]
     assert usage["requests"] > 50  # Also exceed Pydantic AI's default request ceiling.
-    assert usage["tool_calls"] == 55 and usage["searches"] == 56
+    assert usage["tool_calls"] == 55 and usage["searches"] == 55
     assert usage["total_tokens"] >= 196_000
     with Session(engine) as session:
         run = session.get(ResearchRun, prepared.run_id)
@@ -210,7 +254,7 @@ def test_research_continues_beyond_old_api_and_sdk_limits_and_persists_usage(dat
 
 
 def test_official_search_model_requests_and_tokens_are_counted_without_quota(database, monkeypatch):
-    def factory(provider, *, on_model_request, on_usage):
+    def factory(provider, *, on_model_request, on_usage, timeout=None):
         async def official_search(query, limit):
             on_model_request()
             on_usage({"input_tokens": 130_000, "output_tokens": 30, "total_tokens": 130_030})
@@ -221,16 +265,23 @@ def test_official_search_model_requests_and_tokens_are_counted_without_quota(dat
     monkeypatch.setattr("app.infrastructure.agents.research.make_web_search", factory)
     command = ResearchCommand("Research the evidence", web_search=True)
     engine, user_id, *_ = database
+    def needs_search(messages, info):
+        if not any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):
+            return ModelResponse(parts=[ToolCallPart("search_web", {"query": "missing evidence"})])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {
+            "summary": "Evidence checked", "source_labels": ["Web 1"], "gaps": [],
+        })])
+
     workspace = ResearchService(
         lambda: SqlResearchUnitOfWork(Session(engine), owns_session=True),
-        lambda prepared: PydanticResearchRunner(prepared, models=models()),
+        lambda prepared: PydanticResearchRunner(prepared, models=models(FunctionModel(needs_search))),
     )
     prepared = workspace.prepare(user_id, command)
     events = asyncio.run(collect(workspace, prepared))
     assert events[-1].type == "done", events[-1]
     with Session(engine) as session:
         run = session.get(ResearchRun, prepared.run_id)
-        assert run.usage["requests"] == 5  # Four team roles and one search model request.
+        assert run.usage["requests"] == 6  # Researcher resumes after its explicit search tool.
         assert run.usage["input_tokens"] >= 130_000 and run.usage["output_tokens"] >= 30
         assert run.usage["searches"] == 1
         assert run.status == "completed"

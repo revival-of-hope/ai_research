@@ -51,6 +51,7 @@ def comparison_service(session: Session) -> ComparisonService:
         lambda: SqlComparisonUnitOfWork(Session(bind), owns_session=True),
         extract_evidence,
         LocalChartFiles(settings.upload_dir),
+        extraction_timeout_seconds=settings.research_timeout_seconds or None,
     )
 
 

@@ -112,11 +112,13 @@ def test_research_sdk_contract_and_tool_history(
         requests.append(payload)
         assert request.url.path.endswith("/responses")
         assert payload["reasoning"] == {"effort": "medium"}
+        assert "max_output_tokens" not in payload
         assert payload["store"] is False
         assert not any(tool["type"] == "web_search" for tool in payload.get("tools", []))
         if payload["stream"]:
             return stream_response(
-                "Research report [Web 1]." if web else "Research report.", len(requests)
+                "Research report [Web 1]."
+                if web and researcher_tool == "search_web" else "Research report.", len(requests)
             )
         # Simulate rejection of the suspected forced-tool / thinking combination.
         if expected_choice == "auto" and payload.get("tool_choice") not in (None, "auto"):
@@ -141,6 +143,9 @@ def test_research_sdk_contract_and_tool_history(
         if "steps" in properties:
             arguments = {"steps": [{"title": "核查", "task": "Check the evidence"}]}
         elif "summary" in properties:
+            search_tool = next(tool for tool in payload["tools"] if tool["name"] == "search_web")
+            assert "Search only when" in search_tool["description"]
+            assert "stop once" in search_tool["description"]
             if not tool_requested:
                 tool_requested = True
                 arguments = (
@@ -168,7 +173,7 @@ def test_research_sdk_contract_and_tool_history(
                 )
             arguments = {
                 "summary": "Checked",
-                "source_labels": ["Web 1"] if web else [],
+                "source_labels": ["Web 1"] if web and researcher_tool == "search_web" else [],
                 "gaps": [],
             }
         else:

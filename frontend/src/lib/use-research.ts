@@ -118,7 +118,7 @@ export function useResearch(userId?: number) {
   async function submit(): Promise<void> {
     const content = question.trim();
     if (controller.current || historyLoading || !selectedProviderId) return;
-    if (content.length < 2) { setError("请至少输入 2 个字符来描述你的问题。"); return; }
+    if (!content) { setError("请输入你的问题。"); return; }
     const abort = new AbortController();
     controller.current = abort;
     const assistantId = -Date.now();
@@ -192,10 +192,9 @@ export function useResearch(userId?: number) {
     selectedDocs, webSearch, mode, maxAgents, maxDepth, question,
     busy, loading, historyLoading, error, lastQuestion,
     setQuestion, setMode, setWebSearch, setMaxAgents, setMaxDepth,
-    selectDocuments: (ids: number[]) => setSelectedDocs([...new Set(ids)].filter((id) => documents.some((doc) => doc.id === id && doc.status === "ready")).slice(0, 30)),
+    selectDocuments: (ids: number[]) => setSelectedDocs([...new Set(ids)].filter((id) => documents.some((doc) => doc.id === id && doc.status === "ready"))),
     toggleDocument: (id: number) => {
       if (selectedDocs.includes(id)) setSelectedDocs((current) => current.filter((item) => item !== id));
-      else if (selectedDocs.length >= 30) setError("单次研究最多选择 30 份资料。");
       else setSelectedDocs((current) => [...current, id]);
     },
     selectProvider, submit, stop, newConversation, openConversation, renameConversation, deleteConversation,

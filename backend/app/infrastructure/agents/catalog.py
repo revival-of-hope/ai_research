@@ -4,12 +4,15 @@ import httpx
 
 from app.core.endpoints import validate_provider_url
 from app.infrastructure.agents.errors import status_message
+from app.infrastructure.agents.settings import model_request_timeout
 
 
 async def discover_models(base_url: str, api_key: str) -> list[str]:
     base_url = validate_provider_url(base_url)
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+        async with httpx.AsyncClient(
+            timeout=model_request_timeout(), follow_redirects=False
+        ) as client:
             response = await client.get(
                 f"{base_url}/models", headers={"Authorization": f"Bearer {api_key}"}
             )

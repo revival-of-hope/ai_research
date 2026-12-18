@@ -41,7 +41,6 @@ from app.domain.paper_target import locate_paper_result
 from app.domain.research import ProviderConfig
 
 Extractor = Callable[[ProviderConfig, dict, str], Awaitable[dict[str, Evidence]]]
-COMPARISON_EXTRACTION_TIMEOUT_SECONDS = 120
 logger = logging.getLogger(__name__)
 
 # Existing integrations can still send the documented single-string table target.
@@ -171,10 +170,12 @@ class ComparisonService:
     def __init__(
         self, uow_factory: Callable[[], ComparisonUnitOfWork], extractor: Extractor,
         chart_files: ChartFiles | None = None,
+        *, extraction_timeout_seconds: float | None = None,
     ):
         self._uow = uow_factory
         self._extractor = extractor
         self._chart_files = chart_files
+        self._extraction_timeout_seconds = extraction_timeout_seconds
 
     def list(self, user_id: int) -> list[dict]:
         with self._uow() as uow:
@@ -224,7 +225,7 @@ class ComparisonService:
             paper, _paper_evidence(metric, target, paper["chunks"]),
         ) if target else {}
         try:
-            async with asyncio.timeout(COMPARISON_EXTRACTION_TIMEOUT_SECONDS):
+            async with asyncio.timeout(self._extraction_timeout_seconds):
                 if target:
                     run_fields = await _extract_side(
                         self._extractor, provider, run, _paper_metric(metric), "运行摘要",
@@ -247,7 +248,7 @@ class ComparisonService:
                     )
         except TimeoutError:
             raise ComparisonTimeout(
-                "整理两份资料已超过 120 秒，请缩小资料范围后重试。"
+                "整理资料超过了当前配置的等待时间，请调整超时设置后重试。"
             ) from None
         fields = build_fields(paper_fields, _verified_fields(run, run_fields))
         assessment = _assessment(fields, metric, target)

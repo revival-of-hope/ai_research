@@ -81,8 +81,7 @@ class SqlResearchRepository:
         rows = self.session.exec(
             select(ResearchRun)
             .where(ResearchRun.conversation_id == conversation_id)
-            .order_by(ResearchRun.created_at.desc())
-            .limit(50)
+            .order_by(ResearchRun.created_at.desc(), ResearchRun.id.desc())
         ).all()
         return [row.model_dump() for row in rows]
 
@@ -121,11 +120,10 @@ class SqlResearchRepository:
             recent = self.session.exec(
                 select(Message)
                 .where(Message.conversation_id == conversation.id, Message.status == "completed")
-                .order_by(Message.created_at.desc(), Message.id.desc())
-                .limit(6)
+                .order_by(Message.created_at, Message.id)
             ).all()
             history = tuple(
-                HistoryMessage(row.role, row.content[-6_000:]) for row in reversed(recent)
+                HistoryMessage(row.role, row.content) for row in recent
             )
         else:
             conversation = Conversation(user_id=user_id, title=command.question.strip()[:80])

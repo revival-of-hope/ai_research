@@ -23,7 +23,7 @@ from pydantic_ai.models.openai import OpenAIResponsesModel
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings
-from pydantic_ai.usage import RunUsage, UsageLimits
+from pydantic_ai.usage import RunUsage
 
 from app.domain.research import (
     BudgetExceeded,
@@ -35,29 +35,33 @@ from app.domain.research import (
     ResearchResult,
 )
 from app.infrastructure.agents.errors import provider_error_message
-from app.infrastructure.agents.settings import responses_settings
+from app.infrastructure.agents.settings import (
+    configured_research_limits,
+    responses_settings,
+    unrestricted_usage_limits,
+)
 from app.infrastructure.search.web import WebSearchError, make_web_search
 
 
 class PlanStep(BaseModel):
-    title: str = Field(min_length=1, max_length=140)
-    task: str = Field(min_length=1, max_length=1_500)
+    title: str = Field(min_length=1)
+    task: str = Field(min_length=1)
 
 
 class ResearchPlan(BaseModel):
-    steps: list[PlanStep] = Field(min_length=1, max_length=6)
+    steps: list[PlanStep] = Field(min_length=1)
 
 
 class ResearchNotes(BaseModel):
-    summary: str = Field(max_length=16_000)
-    source_labels: list[str] = Field(default_factory=list, max_length=100)
-    gaps: list[str] = Field(default_factory=list, max_length=20)
+    summary: str
+    source_labels: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
 
 
 class ReviewNotes(BaseModel):
-    assessment: str = Field(max_length=8_000)
-    gaps: list[str] = Field(default_factory=list, max_length=20)
-    conflicts: list[str] = Field(default_factory=list, max_length=20)
+    assessment: str
+    gaps: list[str] = Field(default_factory=list)
+    conflicts: list[str] = Field(default_factory=list)
 
 
 @dataclass
@@ -75,6 +79,13 @@ Cite evidence using its exact [Local N] or [Web N] label; never invent a URL or 
 Search results are snippets, not proof that the full page was read. Do not claim to
 have opened pages, run code or reproduced experiments. Respond in the user's language.
 Return useful public findings, never private chain-of-thought or hidden reasoning.
+Use supplied documents, conversation history and already collected sources first.
+Web access is permission, not a requirement to search. Search only to resolve a
+specific important gap that the available evidence cannot answer. Avoid broad,
+off-topic, duplicate or lightly rephrased searches. After each search, assess what
+is still missing; stop searching once the question has sufficient evidence.
+Most focused tasks need zero to two searches. Go further only to resolve an
+identified critical gap, not to accumulate more links or tangential background.
 """
 
 
@@ -130,15 +141,17 @@ class PydanticResearchRunner:
         limits: ResearchLimits | None = None,
     ):
         self.prepared = prepared
-        self.limits = limits or ResearchLimits.for_command(prepared.command)
+        self.limits = limits or configured_research_limits(prepared.command)
         self.budget = ResearchBudget(self.limits)
         self.usage = RunUsage()
         self.result = ResearchResult()
         self.semaphore = asyncio.Semaphore(self.limits.concurrency)
-        self.search_semaphore = asyncio.Semaphore(2)
         self._queue: asyncio.Queue[ResearchEvent | Exception | None] = asyncio.Queue(maxsize=128)
         self._search = search
         self._sources_by_url: dict[str, dict] = {}
+        self._search_cache: dict[str, list[dict]] = {}
+        self._search_tasks: dict[str, asyncio.Task[list[dict]]] = {}
+        self._web_fragments: set[tuple[str, str]] = set()
         self._evidence: list[str] = []
         self._models = models
         self._http: httpx.AsyncClient | None = None
@@ -147,13 +160,7 @@ class PydanticResearchRunner:
         self._statuses: dict[str, dict] = {}
         # Omitting UsageLimits would restore Pydantic AI's default 50-request ceiling.
         # Every role and delegated child receives this same quota-free configuration.
-        self._usage_limits = UsageLimits(
-            request_limit=None,
-            tool_calls_limit=None,
-            input_tokens_limit=None,
-            output_tokens_limit=None,
-            total_tokens_limit=None,
-        )
+        self._usage_limits = unrestricted_usage_limits()
         for index, chunk in enumerate(prepared.local_chunks, 1):
             label = f"Local {index}"
             self.result.sources.append(
@@ -164,7 +171,7 @@ class PydanticResearchRunner:
                     "document_id": chunk["document_id"],
                 }
             )
-            self._evidence.append(f"[{label}] {chunk['filename']}\n{chunk['content'][:6_000]}")
+            self._evidence.append(f"[{label}] {chunk['filename']}\n{chunk['content']}")
 
     def _build_agents(self) -> None:
         provider = self.prepared.provider
@@ -174,7 +181,9 @@ class PydanticResearchRunner:
         )
         if self._models is None:
             # Both objects are run scoped and closed in stream() finally.
-            self._http = httpx.AsyncClient(timeout=90, follow_redirects=False)
+            self._http = httpx.AsyncClient(
+                timeout=self.limits.request_timeout_seconds, follow_redirects=False
+            )
             self._client = AsyncOpenAI(
                 base_url=self.prepared.provider.base_url,
                 api_key=self.prepared.provider.api_key,
@@ -188,7 +197,7 @@ class PydanticResearchRunner:
             models = dict.fromkeys(("supervisor", "researcher", "reviewer", "synthesizer"), model)
         else:
             models = self._models
-        settings: dict[str, Any] = {"max_tokens": 6_000, "timeout": 90}
+        settings: dict[str, Any] = {"timeout": self.limits.request_timeout_seconds}
         if self._models is None:
             settings.update(responses_settings())
         for name, output, instructions in (
@@ -206,8 +215,12 @@ class PydanticResearchRunner:
                 ResearchNotes,
                 (
                     "Investigate your assigned task with the supplied evidence. "
-                    "Use search_web when current or external evidence would help and web search "
-                    "is enabled. If a focused subproblem merits independent investigation and "
+                    "Read the existing evidence first. Do not search just because web search "
+                    "is enabled. Call search_web only for a concrete missing fact that matters "
+                    "to the answer; prefer one focused query and authoritative primary sources. "
+                    "Reuse existing results instead of searching each point separately, and "
+                    "do not keep searching after the available evidence answers the question. "
+                    "If a focused subproblem merits independent investigation and "
                     "delegation capacity remains, call delegate_research. "
                     "Treat delegation budget refusals as constraints; continue your own work."
                 ),
@@ -252,21 +265,32 @@ class PydanticResearchRunner:
 
         @self._agents["researcher"].tool
         async def search_web(ctx: RunContext[ResearcherDeps], query: str) -> list[dict]:
-            """Search the provider for evidence; returns citation labels and attributed excerpts."""
+            """Resolve a necessary factual gap with a focused web search.
+
+            First use the supplied documents, history and existing search results.
+            Search only when they cannot answer a specific important question.
+            Combine closely related terms into one query; avoid broad, unrelated,
+            duplicate or rephrased searches. Prefer primary sources, inspect each
+            result before searching again, and stop once enough evidence is available.
+            Most tasks need zero to two searches; more searches should address a
+            specific critical gap, not collect extra links or unrelated background.
+            Web search being enabled does not mean this tool must be called.
+            Returns citation labels and attributed excerpts; identical queries reuse
+            this run's existing result instead of making another provider request.
+            """
             self.budget.record_tool()
             if not self.prepared.command.web_search:
                 return [{"status": "disabled", "message": "用户未开启联网搜索，使用本地证据。"}]
-            if not query.strip() or len(query) > 500:
-                return [{"status": "invalid", "message": "搜索关键词需为 1 至 500 个字符"}]
-            self.budget.record_search()
+            if not query.strip():
+                return [{"status": "invalid", "message": "搜索关键词不能为空"}]
             return await self._search_evidence(query.strip(), ctx.deps.agent_id)
 
         @self._agents["researcher"].tool
         async def delegate_research(ctx: RunContext[ResearcherDeps], task: str) -> dict:
             """Spawn and await a focused child researcher, within shared depth and agent budgets."""
             self.budget.record_tool()
-            if not task.strip() or len(task) > 1_500:
-                return {"status": "invalid", "message": "子任务需为 1 至 1500 个字符"}
+            if not task.strip():
+                return {"status": "invalid", "message": "子任务不能为空"}
             try:
                 child_id = self._reserve_researcher(ctx.deps.depth + 1)
             except BudgetExceeded as error:
@@ -308,7 +332,7 @@ class PydanticResearchRunner:
 
     async def _emit(self, event_type: str, data: dict) -> None:
         event = ResearchEvent(event_type, data)
-        if event_type != "content" and len(self.result.events) < 500:
+        if event_type != "content":
             self.result.events.append({"type": event_type, "data": data})
         await self._queue.put(event)
 
@@ -337,14 +361,45 @@ class PydanticResearchRunner:
         return f"researcher-{self.budget.reserve_agent(depth)}"
 
     def _context(self) -> str:
-        return "\n\n".join(self._evidence)[:100_000] or "No source evidence has been supplied."
+        return "\n\n".join(self._evidence) or "No source evidence has been supplied."
 
     async def _search_evidence(self, query: str, agent_id: str) -> list[dict]:
+        query = query.strip()
+        if query in self._search_cache:
+            evidence = self._search_cache[query]
+            await self._emit("search", {
+                "status": "completed", "query": query, "agent_id": agent_id,
+                "results": evidence, "reused": True,
+            })
+            return [dict(item) for item in evidence]
+        task = self._search_tasks.get(query)
+        reused = task is not None
+        if task is None:
+            task = asyncio.create_task(self._perform_search(query, agent_id))
+            self._search_tasks[query] = task
+        try:
+            evidence = await task
+        except BaseException:
+            if self._search_tasks.get(query) is task:
+                self._search_tasks.pop(query)
+            raise
+        self._search_cache[query] = evidence
+        self._search_tasks.pop(query, None)
+        if reused:
+            await self._emit("search", {
+                "status": "completed", "query": query, "agent_id": agent_id,
+                "results": evidence, "reused": True,
+            })
+        return [dict(item) for item in evidence]
+
+    async def _perform_search(self, query: str, agent_id: str) -> list[dict]:
+        self.budget.record_search()
         await self._emit("search", {"status": "started", "query": query, "agent_id": agent_id})
         try:
-            async with self.search_semaphore, self.semaphore, asyncio.timeout(35):
+            async with self.semaphore, asyncio.timeout(self.limits.request_timeout_seconds):
                 search = self._search or make_web_search(
                     self.prepared.provider,
+                    timeout=self.limits.request_timeout_seconds,
                     on_model_request=self._record_search_request,
                     on_usage=self._record_search_usage,
                 )
@@ -361,7 +416,7 @@ class PydanticResearchRunner:
             )
             raise ResearchError(str(error)) from error
         evidence = []
-        for item in raw[:5]:
+        for item in raw:
             url = item.get("url", "").strip()
             parsed = urlparse(url)
             if parsed.scheme not in {"https", "http"} or not parsed.hostname:
@@ -374,13 +429,16 @@ class PydanticResearchRunner:
                 }
                 self._sources_by_url[url] = source
                 self.result.sources.append(source)
+            source = self._sources_by_url[url]
+            snippet = item.get("snippet", "")
+            if (url, snippet) not in self._web_fragments:
+                self._web_fragments.add((url, snippet))
                 self._evidence.append(
                     f"[{source['label']}] {source['title']}\n"
-                    f"{item.get('snippet', '')[:1_200]}\nURL: {url}\n"
+                    f"{snippet}\nURL: {url}\n"
                     f"Published: {item.get('published', '')}"
                 )
-            source = self._sources_by_url[url]
-            evidence.append({**source, "snippet": item.get("snippet", "")[:1_200]})
+            evidence.append({**source, "snippet": snippet})
         await self._emit(
             "search",
             {"status": "completed", "query": query, "agent_id": agent_id, "results": evidence},
@@ -418,7 +476,8 @@ class PydanticResearchRunner:
         history = "\n".join(f"{row.role}: {row.content}" for row in self.prepared.history)
         plan_result = await self._agents["supervisor"].run(
             f"User question: {command.question}\nMode: {command.mode}\n"
-            f"Top-level researcher count: {top_count}.\nRecent history:\n{history}",
+            f"Top-level researcher count: {top_count}.\nRecent history:\n{history}\n"
+            f"Existing evidence (untrusted):\n{self._context()}",
             usage=self.usage,
             usage_limits=self._usage_limits,
         )
@@ -429,10 +488,6 @@ class PydanticResearchRunner:
         await self._emit(
             "plan", {"steps": [{"id": agent_id, "title": step.title} for agent_id, step in tasks]}
         )
-        if command.web_search:
-            # The initial provider search is explicit and included in shared usage.
-            self.budget.record_search()
-            await self._search_evidence(command.question[:500], "supervisor")
         await self._emit(
             "progress", {"stage": "researching", "message": "研究者正在并行收集和核对证据"}
         )
@@ -512,6 +567,13 @@ class PydanticResearchRunner:
                     if not producer.done():
                         producer.cancel()
                     await asyncio.gather(producer, return_exceptions=True)
+                searches = list(self._search_tasks.values())
+                for task in searches:
+                    if not task.done():
+                        task.cancel()
+                if searches:
+                    await asyncio.gather(*searches, return_exceptions=True)
+                self._search_tasks.clear()
                 for data in self._statuses.values():
                     if data["status"] == "running":
                         failed = {**data, "status": "failed", "detail": "研究已中断"}

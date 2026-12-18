@@ -129,6 +129,7 @@ def test_quick_answer_is_one_medium_request_with_history_and_no_research():
         payload = json.loads(request.content)
         requests.append(payload)
         assert payload["reasoning"] == {"effort": "medium"}
+        assert "max_output_tokens" not in payload
         assert payload["input"][0] == {"role": "user", "content": "Earlier question"}
         assert payload["input"][-1]["content"] == "你好，请回答这个问题"
         assert not payload.get("tools")
@@ -162,7 +163,7 @@ def test_quick_openai_search_is_in_the_same_request_and_preserves_citations():
     def respond(request):
         payload = json.loads(request.content)
         assert payload["tools"] == [{"type": "web_search"}]
-        assert payload["max_tool_calls"] == 1
+        assert "max_tool_calls" not in payload
         assert payload["include"] == ["web_search_call.action.sources"]
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, text=frames(native=True)
@@ -179,6 +180,28 @@ def test_quick_openai_search_is_in_the_same_request_and_preserves_citations():
             assert runner.result.usage["requests"] == 1
             assert runner.result.usage["searches"] == 1
             assert runner.result.sources[0]["url"] == "https://example.com/source"
+
+    asyncio.run(scenario())
+
+
+def test_long_answer_is_streamed_in_full_without_a_local_output_cap():
+    answer = "完整保留长回答。" * 5_000
+
+    def respond(request):
+        assert "max_output_tokens" not in json.loads(request.content)
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, text=frames(answer=answer)
+        )
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            client = AsyncOpenAI(
+                base_url="https://api.openai.com/v1", api_key="test", http_client=http
+            )
+            runner = DirectAnswerRunner(prepared(), client=client)
+            events = [event async for event in runner.stream()]
+            assert runner.result.content == answer
+            assert "".join(event.data["delta"] for event in events if event.type == "content") == answer
 
     asyncio.run(scenario())
 

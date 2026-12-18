@@ -250,11 +250,10 @@ def test_deepseek_uses_documented_search_endpoint_and_snapshot_key(base):
 
 
 @pytest.mark.parametrize(("limit", "count"), [(0, 1), (80, 50)])
-def test_deepseek_limits_unicode_query_and_result_count(limit, count):
+def test_deepseek_preserves_unicode_query_and_honors_provider_result_count(limit, count):
     def handle(request):
         payload = json.loads(request.content)
-        assert payload["query"] == "研究😀" * 42 + "研究"
-        assert len(payload["query"]) == 128
+        assert payload["query"] == "研究😀" * 100
         assert payload["count"] == count
         return httpx.Response(200, json={"results": []})
 
@@ -265,6 +264,18 @@ def test_deepseek_limits_unicode_query_and_result_count(limit, count):
             )
 
     asyncio.run(run())
+
+
+def test_deepseek_does_not_silently_truncate_a_query_beyond_the_provider_limit():
+    async def scenario():
+        def forbidden_request(request):
+            raise AssertionError("Oversized provider query must fail before HTTP")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(forbidden_request)) as client:
+            with pytest.raises(WebSearchError, match="10000"):
+                await make_web_search(DEEPSEEK, client=client)("词" * 10_001, 5)
+
+    asyncio.run(scenario())
 
 
 def test_deepseek_filters_invalid_urls_deduplicates_and_bounds_snippets():
@@ -286,7 +297,7 @@ def test_deepseek_filters_invalid_urls_deduplicates_and_bounds_snippets():
             assert len(results) == 2
             assert results[0]["snippet"] == "Short search snippet"
             assert results[0]["published"] == ""
-            assert len(results[1]["snippet"]) == 1200
+            assert len(results[1]["snippet"]) == 2000
 
     asyncio.run(run())
 
@@ -295,7 +306,7 @@ def test_deepseek_filters_invalid_urls_deduplicates_and_bounds_snippets():
     "provider",
     [OPENAI, replace(OPENAI, provider_type="custom", base_url="https://gateway.example/v1")],
 )
-def test_responses_forces_one_native_search_and_reports_model_usage(provider):
+def test_responses_enables_native_search_without_output_quotas_and_reports_usage(provider):
     order = []
 
     def handle(request):
@@ -305,11 +316,11 @@ def test_responses_forces_one_native_search_and_reports_model_usage(provider):
         payload = json.loads(request.content)
         assert payload["model"] == provider.model
         assert payload["input"] == "release"
-        assert payload["tools"] == [{"type": "web_search", "search_context_size": "low"}]
+        assert payload["tools"] == [{"type": "web_search"}]
         assert payload["tool_choice"] == "required"
-        assert payload["max_tool_calls"] == 1
+        assert "max_tool_calls" not in payload
         assert payload["reasoning"] == {"effort": "medium"}
-        assert payload["max_output_tokens"] == 4000
+        assert "max_output_tokens" not in payload
         assert payload["include"] == ["web_search_call.action.sources"]
         assert payload["store"] is False
         return httpx.Response(200, json=openai_response())
@@ -437,9 +448,10 @@ def test_model_that_does_not_actually_search_cannot_supply_web_evidence():
     asyncio.run(run())
 
 
-def test_failed_model_response_still_reports_consumed_usage_without_returning_evidence():
+@pytest.mark.parametrize("status", ["failed", "incomplete"])
+def test_failed_model_response_still_reports_consumed_usage_without_returning_evidence(status):
     body = openai_response()
-    body["status"] = "failed"
+    body["status"] = status
 
     async def run():
         async with httpx.AsyncClient(

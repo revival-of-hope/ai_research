@@ -39,6 +39,8 @@ services:
 
   frontend:
     build: ./frontend
+    environment:
+      PROXY_READ_TIMEOUT: ${PROXY_READ_TIMEOUT:-1200s}
     depends_on: [backend]
     ports:
       - "8080:80"

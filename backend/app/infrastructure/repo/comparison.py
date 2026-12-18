@@ -64,7 +64,6 @@ class SqlComparisonRepository:
             select(DocumentChunk)
             .where(DocumentChunk.document_id == document.id)
             .order_by(DocumentChunk.ordinal)
-            .limit(4000)
         ).all()
         by_id = {chunk.id: chunk for chunk in chunks}
         hints = (target or {}) if side == "paper" else {}
@@ -179,7 +178,6 @@ class SqlComparisonRepository:
             select(DocumentChunk)
             .where(DocumentChunk.document_id == document.id)
             .order_by(DocumentChunk.ordinal)
-            .limit(4000)
         ).all()
         normalized_query = normalize_source_text(query)
         terms = tuple(dict.fromkeys(
@@ -348,7 +346,6 @@ class SqlComparisonRepository:
             select(DocumentChunk)
             .where(DocumentChunk.document_id == document.id)
             .order_by(DocumentChunk.ordinal)
-            .limit(4000)
         ).all()
         return [_candidate_chunk(chunk) for chunk in chunks]
 

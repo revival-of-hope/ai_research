@@ -7,7 +7,7 @@ from app.models.accounts import ApiProvider, User
 from app.models.conversations import Conversation, Message
 
 
-def test_recent_history_returns_last_six_messages_in_chat_order():
+def test_history_returns_all_completed_messages_in_chat_order():
     engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(engine)
     with Session(engine) as session:
@@ -40,6 +40,6 @@ def test_recent_history_returns_last_six_messages_in_chat_order():
             ),
         )
         assert [message.content for message in prepared.history] == [
-            f"message-{i}" for i in range(2, 8)
+            f"message-{i}" for i in range(8)
         ]
     engine.dispose()

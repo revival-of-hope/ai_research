@@ -37,8 +37,8 @@ class ResearchCommand:
     max_depth: int = 1
 
     def __post_init__(self) -> None:
-        if not 2 <= len(self.question.strip()) <= 20_000:
-            raise ValueError("问题需包含 2 至 20000 个字符")
+        if not self.question.strip():
+            raise ValueError("问题不能为空")
         if self.mode not in {"quick", "deep"}:
             raise ValueError("未知研究模式")
         if not 1 <= self.max_agents <= 6 or not 0 <= self.max_depth <= 2:
@@ -52,8 +52,8 @@ class ResearchLimits:
     max_agents: int
     max_depth: int
     concurrency: int
-    timeout_seconds: int
-    request_timeout_seconds: int = 90
+    timeout_seconds: float | None
+    request_timeout_seconds: float | None = None
 
     @classmethod
     def for_command(cls, command: ResearchCommand) -> "ResearchLimits":
@@ -63,7 +63,7 @@ class ResearchLimits:
             max_agents=agents,
             max_depth=0 if quick else command.max_depth,
             concurrency=max(1, min(3, agents)),
-            timeout_seconds=180 if quick else 600,
+            timeout_seconds=1000,
         )
 
 

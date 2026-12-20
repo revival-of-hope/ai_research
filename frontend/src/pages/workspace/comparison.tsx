@@ -66,6 +66,7 @@ export function ComparisonPage() {
   const [savingField, setSavingField] = useState<ComparisonFieldKey>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [reviewFeedback, setReviewFeedback] = useState<{ id: number; error?: string; notice?: string }>();
   const displayed = current ? {
     ...current,
     fields: current.fields.map((field) => drafts[field.key] ?? field),
@@ -328,14 +329,15 @@ export function ComparisonPage() {
     state: Exclude<ReviewStatus, "pending">,
   ): Promise<Comparison | null> {
     if (!current || current.status === "confirmed" || savingRef.current) return null;
+    const comparisonId = current.id;
+    setReviewFeedback(undefined);
     if (
       (row.paper.excerpt === null) !== (row.paper.chunk_id === null)
       || (row.run.excerpt === null) !== (row.run.chunk_id === null)
     ) {
-      setError("原文摘录和文本片段必须同时选择或同时清除，请先修正当前依据。");
+      setReviewFeedback({ id: comparisonId, error: "原文摘录和文本片段必须同时选择或同时清除，请先修正当前依据。" });
       return null;
     }
-    const comparisonId = current.id;
     savingRef.current = true;
     setSavingField(row.key);
     setError("");
@@ -358,11 +360,11 @@ export function ComparisonPage() {
       if (currentIdRef.current !== comparisonId) return null;
       applyFieldSave(result, row.key);
       window.dispatchEvent(new Event("research-history-changed"));
-      setNotice(`“${row.label}”已${state === "confirmed" ? "确认" : "标记为未解决"}并保存。`);
+      setReviewFeedback({ id: comparisonId, notice: `“${row.label}”已${state === "confirmed" ? "确认" : "标记为未解决"}并保存。` });
       return result;
     } catch (reason) {
       if (currentIdRef.current === comparisonId) {
-        setError(reason instanceof Error ? reason.message : "这一项的确认未能保存");
+        setReviewFeedback({ id: comparisonId, error: reason instanceof Error ? reason.message : "这一项的确认未能保存" });
       }
       return null;
     } finally {
@@ -534,6 +536,8 @@ export function ComparisonPage() {
       onBack={backToSetup}
       onEdit={editField}
       onReview={reviewField}
+      reviewError={reviewFeedback?.id === current.id ? reviewFeedback.error : undefined}
+      reviewNotice={reviewFeedback?.id === current.id ? reviewFeedback.notice : undefined}
       onConfirm={confirmComparison}
       chart={displayedChart}
       onChartChange={editChart}

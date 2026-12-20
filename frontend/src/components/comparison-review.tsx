@@ -54,6 +54,8 @@ type Props = {
   onConfirm: () => Promise<Comparison | null> | void;
   busy: boolean;
   savingField?: ComparisonFieldKey;
+  reviewError?: string;
+  reviewNotice?: string;
   chart?: ComparisonChart | null;
   onChartChange: (chart: ComparisonChart) => void;
   onChartSave: () => Promise<Comparison | null> | void;
@@ -180,7 +182,7 @@ function preferredFieldKey(comparison: Comparison): ComparisonFieldKey | undefin
 
 export function ComparisonReview({
   comparison, savedComparison, hasUnsavedChanges = false,
-  onBack, onEdit, onReview, onConfirm, busy, savingField,
+  onBack, onEdit, onReview, onConfirm, busy, savingField, reviewError, reviewNotice,
   chart, onChartChange, onChartSave, chartSaving, chartDirty, chartError, chartNotice,
 }: Props) {
   const [activeKey, setActiveKey] = useState<ComparisonFieldKey | undefined>(() => preferredFieldKey(comparison));
@@ -611,6 +613,9 @@ export function ComparisonReview({
             <button type="button" onClick={() => stepField(1)} aria-label="下一项" className="rounded-lg border border-slate-200 p-1.5 text-slate-600 transition-colors hover:bg-slate-50"><ChevronRight className="size-4" /></button>
           </div>}
         </div>
+
+        {reviewError && <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm leading-5 text-red-700">{reviewError}</p>}
+        {reviewNotice && <p role="status" className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm leading-5 text-emerald-800">{reviewNotice}</p>}
 
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           {(["paper", "run"] as const).map((side) => {

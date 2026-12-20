@@ -485,6 +485,7 @@ class ComparisonService:
         }
 
     def _with_chart_view(self, record: dict) -> dict:
+        record = {**record, "fields": field_dicts(read_fields(record["fields"]))}
         chart = record.get("chart")
         if not chart:
             return record

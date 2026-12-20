@@ -68,12 +68,14 @@ type Props = {
 const comparisonLabels: Record<ComparisonField["status"], string> = {
   aligned: "一致",
   mismatch: "存在差异",
+  questionable: "一致存疑",
   unknown: "证据不足",
 };
 
 const statusPillStyles: Record<ComparisonField["status"], string> = {
   aligned: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80",
   mismatch: "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80",
+  questionable: "bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200/80",
   unknown: "bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200/80",
 };
 

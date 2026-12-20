@@ -3,7 +3,7 @@ export type ComparisonFieldKey =
   | "seed" | "metric" | "unit" | "value";
 
 export type ComparisonStatus = "pending" | "confirmed";
-export type FieldStatus = "aligned" | "mismatch" | "unknown";
+export type FieldStatus = "aligned" | "mismatch" | "questionable" | "unknown";
 export type ReviewStatus = "pending" | "confirmed" | "unresolved";
 
 export type ComparisonTarget = {

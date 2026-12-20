@@ -58,7 +58,7 @@ class ComparedFieldPublic(BaseModel):
     label: str
     paper: EvidencePublic
     run: EvidencePublic
-    status: Literal["aligned", "mismatch", "unknown"]
+    status: Literal["aligned", "mismatch", "questionable", "unknown"]
     review_status: Literal["pending", "confirmed", "unresolved"]
     note: str = ""
 

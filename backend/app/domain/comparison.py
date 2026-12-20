@@ -10,7 +10,7 @@ FieldKey = Literal[
     "dataset", "version", "split", "model", "training", "preprocessing",
     "seed", "metric", "unit", "value",
 ]
-FieldStatus = Literal["aligned", "mismatch", "unknown"]
+FieldStatus = Literal["aligned", "mismatch", "questionable", "unknown"]
 ReviewStatus = Literal["pending", "confirmed", "unresolved"]
 ComparabilityStatus = Literal["conflict", "insufficient", "questionable", "comparable"]
 
@@ -515,7 +515,7 @@ def field_status(paper: Evidence, run: Evidence, key: str | None = None) -> Fiel
         paper_value == "imagenet" and run_value.startswith("imagenet-")
         or run_value == "imagenet" and paper_value.startswith("imagenet-")
     ):
-        return "unknown"  # The bare dataset name does not establish its release.
+        return "questionable"  # The bare dataset name does not establish its release.
     return "mismatch"
 
 
@@ -921,7 +921,7 @@ def update_field(
 
 
 def read_fields(rows: list[dict]) -> list[ComparedField]:
-    return [
+    fields = [
         ComparedField(
             key=row["key"], label=row["label"],
             paper=Evidence(**row["paper"]), run=Evidence(**row["run"]),
@@ -929,6 +929,11 @@ def read_fields(rows: list[dict]) -> list[ComparedField]:
         )
         for row in rows
     ]
+    for field in fields:
+        if field.status == "unknown" and field.key == "dataset":
+            if field_status(field.paper, field.run, field.key) == "questionable":
+                field.status = "questionable"
+    return fields
 
 
 def field_dicts(fields: list[ComparedField]) -> list[dict]:

@@ -78,16 +78,19 @@ def list_comparisons(user: CurrentUser, session: SessionDep):
 def get_comparison(comparison_id: int, user: CurrentUser, session: SessionDep):
     try:
         return comparison_service(session).get(int(user.id), comparison_id)
-    except ComparisonNotFound as error:
+    except (DocumentNotFound, ComparisonNotFound) as error:
         raise _http_error(error) from error
 
 
 @router.get("/{comparison_id}/evidence/{side}/{key}", response_model=EvidenceContext)
 def get_comparison_evidence(
     comparison_id: int, side: str, key: str, user: CurrentUser, session: SessionDep,
+    document_id: int | None = Query(default=None, ge=1),
 ):
     try:
-        return comparison_service(session).evidence(int(user.id), comparison_id, side, key)
+        return comparison_service(session).evidence(
+            int(user.id), comparison_id, side, key, document_id,
+        )
     except ComparisonNotFound as error:
         raise _http_error(error) from error
 
@@ -99,12 +102,13 @@ def get_comparison_source_chunks(
     user: CurrentUser,
     session: SessionDep,
     q: str | None = Query(default=None, min_length=2, max_length=120),
+    document_id: int | None = Query(default=None, ge=1),
 ):
     try:
         return comparison_service(session).source_chunks(
-            int(user.id), comparison_id, side, q,
+            int(user.id), comparison_id, side, q, document_id,
         )
-    except ComparisonNotFound as error:
+    except (DocumentNotFound, ComparisonNotFound) as error:
         raise _http_error(error) from error
 
 
@@ -115,9 +119,14 @@ def update_comparison_chart(
     try:
         return comparison_service(session).update_chart(
             int(user.id), comparison_id,
-            payload.model_dump(exclude_none=True, exclude={"view"}),
+            payload.model_dump(
+                exclude_none=True, exclude={"view", "expected_revision"},
+            ),
+            expected_revision=payload.expected_revision,
         )
-    except (ComparisonNotFound, ComparisonConflict, ValueError) as error:
+    except (
+        DocumentNotFound, ComparisonNotFound, ComparisonConflict, ValueError,
+    ) as error:
         raise _http_error(error) from error
 
 
@@ -125,11 +134,14 @@ def update_comparison_chart(
 def get_comparison_paper_page(
     comparison_id: int, user: CurrentUser, session: SessionDep,
     page: int = Query(default=1, ge=1),
+    document_id: int | None = Query(default=None, ge=1),
 ):
     try:
-        image = comparison_service(session).render_paper_page(int(user.id), comparison_id, page)
+        image = comparison_service(session).render_paper_page(
+            int(user.id), comparison_id, page, document_id,
+        )
         return Response(content=image, media_type="image/png")
-    except (ComparisonNotFound, ValueError) as error:
+    except (DocumentNotFound, ComparisonNotFound, ValueError) as error:
         raise _http_error(error) from error
 
 
@@ -179,10 +191,14 @@ async def parse_comparison_run_csv(
 @router.post("/{comparison_id}/chart/paper-rows", response_model=ChartPaperRows)
 def extract_comparison_paper_rows(
     comparison_id: int, user: CurrentUser, session: SessionDep,
+    document_id: int | None = Query(default=None, ge=1),
+    table: str | None = Query(default=None, min_length=1, max_length=80),
 ):
     try:
-        return comparison_service(session).extract_paper_rows(int(user.id), comparison_id)
-    except (ComparisonNotFound, ValueError) as error:
+        return comparison_service(session).extract_paper_rows(
+            int(user.id), comparison_id, document_id, table,
+        )
+    except (DocumentNotFound, ComparisonNotFound, ValueError) as error:
         raise _http_error(error) from error
 
 
@@ -194,6 +210,9 @@ async def create_comparison(
         int(user.id), payload.paper_document_id,
         payload.run_document_id, payload.provider_id, payload.metric,
         payload.target.model_dump(exclude_none=True) if payload.target else None,
+        paper_document_ids=payload.paper_document_ids,
+        run_document_ids=payload.run_document_ids,
+        goal=payload.goal,
     ))
     disconnect_monitor = asyncio.create_task(_cancel_on_disconnect(request, operation))
     try:
@@ -214,10 +233,17 @@ async def create_comparison(
 def update_comparison(
     comparison_id: int, payload: ComparisonUpdate, user: CurrentUser, session: SessionDep,
 ):
+    data = payload.model_dump(exclude_unset=True)
     try:
         return comparison_service(session).update(
             int(user.id), comparison_id,
-            payload.model_dump(exclude_unset=True).get("updates", []), payload.confirm,
+            data.get("updates", []), payload.confirm,
+            expected_revision=data.get("expected_revision"),
+            extra_updates=data.get("extra_updates", []),
+            paper_document_ids=data.get("paper_document_ids"),
+            run_document_ids=data.get("run_document_ids"),
         )
-    except (ComparisonNotFound, ComparisonConflict, ValueError) as error:
+    except (
+        DocumentNotFound, ComparisonNotFound, ComparisonConflict, ValueError,
+    ) as error:
         raise _http_error(error) from error

@@ -53,6 +53,18 @@ class ResearchRun(SQLModel, table=True):
     status: str = Field(default="running", max_length=20, index=True)
     mode: str = Field(default="deep", max_length=20)
     question: str = Field(sa_column=Column(Text, nullable=False))
+    document_ids: list[int] = Field(
+        default_factory=list, sa_column=Column(JSON, nullable=False)
+    )
+    comparison_ids: list[int] = Field(
+        default_factory=list, sa_column=Column(JSON, nullable=False)
+    )
+    comparison_versions: dict[str, int] = Field(
+        default_factory=dict, sa_column=Column(JSON, nullable=False)
+    )
+    proposals: list[dict] = Field(
+        default_factory=list, sa_column=Column(JSON, nullable=False)
+    )
     sources: list[dict] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     events: list[dict] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     usage: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))

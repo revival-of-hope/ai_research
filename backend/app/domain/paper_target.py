@@ -8,7 +8,36 @@ from dataclasses import dataclass
 
 from app.domain.comparison import Evidence, normalize_source_text
 
-_CAPTION = re.compile(r"^table\s+(\d+)\s*[.:]", re.IGNORECASE)
+TABLE_ID_PATTERN = (
+    r"(?:\d+(?:\.\d+)*|[A-Za-z](?:[.-]?\d+)+|[ivxlcdm]{2,}|[a-z])"
+)
+TABLE_PART_PATTERN = r"\([a-z]\)"
+_TABLE_ID_PATTERN = TABLE_ID_PATTERN
+_TABLE_PART_PATTERN = TABLE_PART_PATTERN
+_CAPTION = re.compile(
+    rf"^table\s+({_TABLE_ID_PATTERN})(?:\s*({_TABLE_PART_PATTERN}))?\s*[.:]",
+    re.IGNORECASE,
+)
+_OBJECT_LABEL = re.compile(
+    rf"^(?P<kind>table|figure|fig\.?)\s+(?P<number>{_TABLE_ID_PATTERN})"
+    rf"(?:\s*(?P<part>{_TABLE_PART_PATTERN}))?(?:\s*[.:])?$",
+    re.IGNORECASE,
+)
+_OBJECT_CAPTION = re.compile(
+    rf"^\s*(?P<kind>table|figure|fig\.?)\s+(?P<number>{_TABLE_ID_PATTERN})"
+    rf"(?:\s*(?P<part>{_TABLE_PART_PATTERN}))?\s*[.:]",
+    re.IGNORECASE | re.MULTILINE,
+)
+_TABLE_REFERENCE = re.compile(
+    rf"\btables?\s+((?:{_TABLE_ID_PATTERN})(?:\s*{_TABLE_PART_PATTERN})?"
+    rf"(?:\s*(?:,|/|and|&|to|[-\u2013])\s*(?:{_TABLE_ID_PATTERN})"
+    rf"(?:\s*{_TABLE_PART_PATTERN})?)*)(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+_TABLE_TOKEN = re.compile(
+    rf"({_TABLE_ID_PATTERN})(?:\s*({_TABLE_PART_PATTERN}))?",
+    re.IGNORECASE,
+)
 _HEADER = re.compile(
     r"^(?:model|method|network|backbone)"
     r"(?:\s*(?:$|image\b|size\b|top[- ]?\d|token\b|param\b|params?\b|"
@@ -41,6 +70,166 @@ _CONTEXT_TERMS = (
     "train", "pre-train", "fine-tun", "validation", "test", "accuracy",
     "error", "seed", "preprocess", "resolution", "结果", "实验",
 )
+
+
+def _table_part(value: str | None) -> str | None:
+    match = re.fullmatch(r"\(([a-z])\)", normalize_source_text(value))
+    return f"({match.group(1)})" if match else None
+
+
+def parse_table_label(value: str | None) -> tuple[str, str | None] | None:
+    """Return ``(number, optional_part)`` for ``Table 1``, ``A.1``, ``S1`` or ``1(b)``."""
+    text = normalize_source_text(value)
+    text = re.sub(r"^table\s+", "", text).strip()
+    match = re.fullmatch(
+        rf"({_TABLE_ID_PATTERN})(?:\s*({_TABLE_PART_PATTERN}))?", text,
+    )
+    if match is None:
+        return None
+    return match.group(1), _table_part(match.group(2))
+
+
+def table_token(value: str | None) -> str | None:
+    parsed = parse_table_label(value)
+    if parsed is None:
+        return None
+    return f"{parsed[0]}{parsed[1] or ''}"
+
+
+def normalize_table_label(value: str | None) -> str | None:
+    token = table_token(value)
+    return f"table {token}" if token else None
+
+
+def caption_table_token(text: str | None) -> str | None:
+    match = _CAPTION.match((text or "").strip())
+    if match is None:
+        return None
+    return f"{match.group(1).casefold()}{_table_part(match.group(2)) or ''}"
+
+
+def table_tokens_match(caption: str | None, requested: str | None) -> bool:
+    """Match a caption token against a request, allowing a subtable label elsewhere."""
+    left, right = table_token(caption), table_token(requested)
+    if left is None or right is None:
+        return False
+    if left == right:
+        return True
+    requested_parts = parse_table_label(requested)
+    caption_parts = parse_table_label(caption)
+    return bool(
+        requested_parts and caption_parts
+        and caption_parts[0] == requested_parts[0]
+        and caption_parts[1] is None
+        and requested_parts[1] is not None
+    )
+
+
+def table_reference_tokens(text: str | None) -> set[str]:
+    tokens: set[str] = set()
+    for reference in _TABLE_REFERENCE.finditer(normalize_source_text(text)):
+        for token in _TABLE_TOKEN.finditer(reference.group(1)):
+            number = token.group(1).casefold()
+            part = _table_part(token.group(2)) or ""
+            tokens.add(f"{number}{part}")
+    return tokens
+
+
+def normalize_object_label(value: str | None) -> str | None:
+    """Canonicalize Table/Figure designators while retaining appendix prefixes and parts."""
+    text = normalize_source_text(value)
+    match = _OBJECT_LABEL.fullmatch(text)
+    if match is None:
+        return None
+    kind = "figure" if match.group("kind").startswith("fig") else "table"
+    part = _table_part(match.group("part")) or ""
+    return f"{kind} {match.group('number')}{part}"
+
+
+def object_label_kind(value: str | None) -> str | None:
+    normalized = normalize_object_label(value)
+    return normalized.split(" ", 1)[0] if normalized else None
+
+
+def caption_object_label(text: str | None) -> str | None:
+    match = _OBJECT_CAPTION.search(text or "")
+    if match is None:
+        return None
+    kind = "figure" if match.group("kind").casefold().startswith("fig") else "table"
+    return f"{kind} {match.group('number').casefold()}{_table_part(match.group('part')) or ''}"
+
+
+_APPENDIX_HEADING = re.compile(
+    r"(?im)^\s*(appendix\s+[a-z0-9]+|supplementary(?:\s+material)?(?:\s+[a-z0-9]+)?)\b",
+)
+
+
+def evidence_location(
+    chunks: list[dict], chunk_id: int | None, table_hint: str | None = None,
+) -> dict[str, str]:
+    """Describe only an unambiguous caption visible in the selected chunk.
+
+    Neighbouring chunks can belong to a different table or appendix section. The
+    selected chunk is never combined with nearby captions or headings, and a
+    requested target never overwrites an observed caption. Ambiguous metadata
+    stays blank.
+    """
+    location: dict[str, str] = {}
+    if chunk_id is None:
+        return location
+    selected = next((
+        chunk for chunk in chunks
+        if int(chunk.get("id", 0)) == int(chunk_id)
+    ), None)
+    if selected is None:
+        return location
+    if selected.get("filename"):
+        location["filename"] = str(selected["filename"])
+    if selected.get("role"):
+        location["role"] = str(selected["role"])
+    if selected.get("section"):
+        location["section"] = str(selected["section"])
+    if selected.get("table_label") and "table" not in location:
+        location["table"] = str(selected["table_label"])
+    if selected.get("figure_label") and "figure" not in location:
+        location["figure"] = str(selected["figure_label"])
+    text = str(selected.get("content") or "")
+    if "table" not in location and "figure" not in location:
+        captions = list(dict.fromkeys(
+            f"{'figure' if match.group('kind').casefold().startswith('fig') else 'table'} "
+            f"{match.group('number').casefold()}{_table_part(match.group('part')) or ''}"
+            for match in _OBJECT_CAPTION.finditer(text)
+        ))
+        if len(captions) == 1:
+            kind, _ = captions[0].split(" ", 1)
+            location[kind] = captions[0]
+    return location
+
+
+def _subtable_part(text: str) -> str | None:
+    match = re.match(r"^\s*\(([a-z])\)(?:\s|$)", normalize_source_text(text))
+    if match:
+        return f"({match.group(1)})"
+    return None
+
+
+def _table_matches_caption(
+    caption: str | None, requested: tuple[str, str | None],
+    row_text: str = "", group_text: str = "",
+) -> bool:
+    caption_parts = _caption_table_parts(caption or "")
+    if caption_parts is None or caption_parts[0] != requested[0]:
+        return False
+    requested_part = requested[1]
+    caption_part = caption_parts[1]
+    if requested_part is None:
+        return caption_part is None
+    if caption_part is not None:
+        return caption_part == requested_part
+    return requested_part in {
+        _subtable_part(row_text),
+        _subtable_part(group_text),
+    }
 
 
 @dataclass(frozen=True)
@@ -296,6 +485,10 @@ def _requested_dataset(qualifier: str) -> str | None:
     return first
 
 
+def requested_dataset(qualifier: str | None) -> str | None:
+    return _requested_dataset(qualifier or "")
+
+
 def _group_position(lines: list[_Line], row: int, group: _Line | None) -> str:
     if group is None:
         return ""
@@ -410,6 +603,7 @@ def _panel_results(
         or metric[2].casefold().rstrip(".") not in {"accuracy", "acc"}
     ):
         return []
+    requested_table = parse_table_label(table) if table else None
     results = []
     for index, header in enumerate(lines):
         if (index == 0 or lines[index - 1][1] != "[PDF table panel]"
@@ -432,10 +626,16 @@ def _panel_results(
         name = re.search(r"\(([ab])\)\s+([^ .]+)", label[1])
         if not name or name[2].casefold() != model.casefold():
             continue
-        if table_part and name[1] != table_part:
+        caption_parts = _caption_table_parts(caption[1])
+        if (
+            table_part
+            and name[1] != table_part
+            and (caption_parts is None or caption_parts[1] != f"({table_part})")
+        ):
             continue
-        number = re.search(r"\d+", table or "")
-        if number and _CAPTION.match(caption[1])[1] != number[0]:
+        if requested_table and (
+            caption_parts is None or caption_parts[0] != requested_table[0]
+        ):
             continue
         dataset = (
             _DATASET.search(caption[1])
@@ -459,6 +659,13 @@ def _panel_results(
                 )
             results.append(PaperResult(fields))
     return results
+
+
+def _caption_table_parts(text: str) -> tuple[str, str | None] | None:
+    match = _CAPTION.match(text.strip())
+    if match is None:
+        return None
+    return match.group(1).casefold(), _table_part(match.group(2))
 
 
 def _matrix_results(
@@ -493,8 +700,11 @@ def _matrix_results(
             rows.append((line, dataset, cells[-len(models):], group))
         if caption is None:
             continue
-        number = _CAPTION.match(caption[1])[1]
-        if table and re.search(r"\d+", table) and re.search(r"\d+", table)[0] != number:
+        caption_parts = _caption_table_parts(caption[1])
+        requested_table = parse_table_label(table) if table else None
+        if requested_table and (
+            caption_parts is None or caption_parts[0] != requested_table[0]
+        ):
             continue
         caption_metric = _METRIC.search(caption[1])
         if not caption_metric or caption_metric.groups() != metric.groups():
@@ -535,9 +745,8 @@ def locate_paper_result(
     metric_context: list[tuple[int, str]] | None = None,
 ) -> PaperResult | None:
     request = _METRIC.search(normalize_source_text(metric))
-    table_number = re.fullmatch(r"(?:table\s+)?(\d+)(?:\s*\(([a-z])\))?",
-                                normalize_source_text(table))
-    if not model or not request or not request[2] or (table and table_number is None):
+    requested_table = parse_table_label(table) if table else None
+    if not model or not request or not request[2] or (table and requested_table is None):
         return None
     entries = _lines(chunks)
     context_entries = _lines(metric_context) if metric_context else None
@@ -551,13 +760,10 @@ def locate_paper_result(
         header, group, caption = section
         caption_text = caption[1] if caption else ""
         group_text = group[1] if group else ""
-        if table_number:
-            title = _CAPTION.match(caption_text)
-            part = _GROUP.match(group_text)
-            if not title or title[1] != table_number[1]:
-                continue
-            if table_number[2] and (not part or part[1] != table_number[2]):
-                continue
+        if requested_table and not _table_matches_caption(
+            caption_text, requested_table, line[1], group_text,
+        ):
+            continue
         group_position = _group_position(entries, index, group) if " group" in qualifier else ""
         if not _scope_matches(qualifier, line[1], name, group_text, caption_text, group_position):
             continue
@@ -573,7 +779,9 @@ def locate_paper_result(
         results = _matrix_results(entries, request, model, table, qualifier)
     if not results:
         results = _panel_results(
-            entries, request, model, table, table_number[2] if table_number else None, qualifier,
+            entries, request, model, table,
+            requested_table[1].strip("()") if requested_table and requested_table[1] else None,
+            qualifier,
         )
     if not results and not table and not qualifier:
         results = _prose_results(entries, request, model)
@@ -590,7 +798,14 @@ def rank_paper_chunks(
     chunks: list[tuple[int, str]], metric: str, model: str | None = None,
     table: str | None = None, qualifier: str | None = None, limit: int = 12,
 ) -> list[tuple[int, str]]:
-    number = re.search(r"\d+", table or "")
+    parsed_table = parse_table_label(table) if table else None
+    caption_pattern = None
+    if parsed_table:
+        part = re.escape(parsed_table[1] or "")
+        caption_pattern = re.compile(
+            rf"^\s*table\s+{re.escape(parsed_table[0])}(?:\s*{part})?\s*[.:]",
+            re.IGNORECASE,
+        )
     metric = metric.casefold()
     metric_terms = [
         term for term in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", metric)
@@ -608,8 +823,7 @@ def rank_paper_chunks(
         if model and any(_model_row(line.strip(), model) for line in lines):
             score += 45
             priority.add(index)
-        if number and any((title := _CAPTION.match(line.strip())) and title[1] == number[0]
-                          for line in lines):
+        if caption_pattern and any(caption_pattern.match(line.strip()) for line in lines):
             score += 60
             priority.add(index)
         scores.append(score)
@@ -692,10 +906,8 @@ def extract_table_rows(
 ) -> list[dict]:
     """Extract numeric rows from one target table for the chart comparison view."""
     request = _METRIC.search(normalize_source_text(metric))
-    table_number = re.fullmatch(
-        r"(?:table\s+)?(\d+)(?:\s*\(([a-z])\))?", normalize_source_text(table),
-    )
-    if not request or not request[2] or table_number is None:
+    requested_table = parse_table_label(table)
+    if not request or not request[2] or requested_table is None:
         return []
     entries = _lines(chunks)
     qualifier_text = normalize_source_text(qualifier)
@@ -713,13 +925,10 @@ def extract_table_rows(
         header, group, caption = section
         if caption is None:
             continue
-        title = _CAPTION.match(caption[1])
-        if title is None or title[1] != table_number[1]:
+        if not _table_matches_caption(
+            caption[1], requested_table, line[1], group[1] if group else "",
+        ):
             continue
-        if table_number[2]:
-            part = _GROUP.match(group[1]) if group else None
-            if not part or part[1] != table_number[2]:
-                continue
         if not _scope_matches(
             qualifier_text, line[1], model, group[1] if group else "", caption[1], "",
         ):

@@ -25,12 +25,21 @@ class BudgetExceeded(ResearchError):
     pass
 
 
+class ProposalNotFound(ResearchError):
+    pass
+
+
+class ProposalConflict(ResearchError):
+    pass
+
+
 @dataclass(frozen=True)
 class ResearchCommand:
     question: str
     provider_id: int | None = None
     conversation_id: int | None = None
     document_ids: tuple[int, ...] = ()
+    comparison_ids: tuple[int, ...] = ()
     web_search: bool = False
     mode: Literal["quick", "deep"] = "deep"
     max_agents: int = 3
@@ -134,6 +143,10 @@ class PreparedResearch:
     provider: ProviderConfig
     history: tuple[HistoryMessage, ...]
     local_chunks: tuple[dict[str, Any], ...]
+    documents: tuple[dict[str, Any], ...] = ()
+    comparisons: tuple[dict[str, Any], ...] = ()
+    comparison_documents: tuple[dict[str, Any], ...] = ()
+    comparison_versions: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -148,6 +161,7 @@ class ResearchResult:
     sources: list[dict[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, int] = field(default_factory=dict)
+    proposals: list[dict[str, Any]] = field(default_factory=list)
 
 
 RunStatus = Literal["running", "completed", "failed", "cancelled"]

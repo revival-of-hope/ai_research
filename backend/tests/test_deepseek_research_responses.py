@@ -120,6 +120,45 @@ def test_research_sdk_contract_and_tool_history(
                 "Research report [Web 1]."
                 if web and researcher_tool == "search_web" else "Research report.", len(requests)
             )
+        index = len(requests)
+        names = {
+            tool.get("name") for tool in payload.get("tools", [])
+            if tool.get("type") == "function"
+        }
+        if expected_choice == "auto" and "search_web" in names:
+            # DeepSeek/Tongji researchers keep function tools and plain text output.
+            assert "text" not in payload
+            assert payload.get("tool_choice") == "auto"
+            assert "final_result" not in names
+            search_tool = next(tool for tool in payload["tools"] if tool["name"] == "search_web")
+            assert "Search only when" in search_tool["description"]
+            assert "stop once" in search_tool["description"]
+            if not tool_requested:
+                tool_requested = True
+                arguments = (
+                    {"query": "Evidence"}
+                    if researcher_tool == "search_web"
+                    else {"task": "Check a focused subquestion"}
+                )
+                return httpx.Response(
+                    200,
+                    json=response(
+                        [reasoning(index), function(researcher_tool, arguments, index)],
+                        index,
+                    ),
+                )
+            calls = [item for item in payload["input"] if item.get("type") == "function_call"]
+            results = [
+                item for item in payload["input"] if item.get("type") == "function_call_output"
+            ]
+            if calls:  # A child starts a fresh context; its parent resumes the tool.
+                assert calls[0]["call_id"] == results[0]["call_id"]
+                assert any(
+                    item.get("type") == "reasoning" and item.get("content")
+                    for item in payload["input"]
+                )
+            plain = "Checked [Web 1]." if web and researcher_tool == "search_web" else "Checked."
+            return httpx.Response(200, json=response([text(plain)], index))
         # Simulate rejection of the suspected forced-tool / thinking combination.
         if expected_choice == "auto" and payload.get("tool_choice") not in (None, "auto"):
             return httpx.Response(
@@ -135,11 +174,17 @@ def test_research_sdk_contract_and_tool_history(
                 assert payload["tool_choice"] == "auto"
             else:
                 assert "tool_choice" not in payload
-        else:
-            assert payload["tool_choice"] == expected_choice
-            output_tool = next(tool for tool in payload["tools"] if tool["name"] == "final_result")
-            properties = output_tool["parameters"]["properties"]
-        index = len(requests)
+            if "steps" in properties:
+                arguments = {"steps": [{"title": "核查", "task": "Check the evidence"}]}
+            else:
+                assert "assessment" in properties
+                arguments = {"assessment": "Evidence checked", "gaps": [], "conflicts": []}
+            return httpx.Response(
+                200, json=response([text(json.dumps(arguments))], index)
+            )
+        assert payload["tool_choice"] == expected_choice
+        output_tool = next(tool for tool in payload["tools"] if tool["name"] == "final_result")
+        properties = output_tool["parameters"]["properties"]
         if "steps" in properties:
             arguments = {"steps": [{"title": "核查", "task": "Check the evidence"}]}
         elif "summary" in properties:
@@ -160,12 +205,11 @@ def test_research_sdk_contract_and_tool_history(
                         index,
                     ),
                 )
-            # Thinking stays in the run-scoped tool history, never in public events.
             calls = [item for item in payload["input"] if item.get("type") == "function_call"]
             results = [
                 item for item in payload["input"] if item.get("type") == "function_call_output"
             ]
-            if calls:  # A child starts a fresh context; its parent resumes the tool.
+            if calls:
                 assert calls[0]["call_id"] == results[0]["call_id"]
                 assert any(
                     item.get("type") == "reasoning" and item.get("content")
@@ -179,12 +223,9 @@ def test_research_sdk_contract_and_tool_history(
         else:
             assert "assessment" in properties
             arguments = {"assessment": "Evidence checked", "gaps": [], "conflicts": []}
-        output = (
-            [text(json.dumps(arguments))]
-            if expected_choice == "auto"
-            else [function(output_tool["name"], arguments, index)]
+        return httpx.Response(
+            200, json=response([function(output_tool["name"], arguments, index)], index)
         )
-        return httpx.Response(200, json=response(output, index))
 
     class MockClient(original_client):
         def __init__(self, **kwargs):
@@ -233,11 +274,6 @@ def test_research_sdk_contract_and_tool_history(
     ("role", "invalid", "valid"),
     [
         ("supervisor", {"steps": []}, {"steps": [{"title": "核查", "task": "Check evidence"}]}),
-        (
-            "researcher",
-            {"summary": "Checked", "source_labels": ["Web 999"]},
-            {"summary": "Checked", "source_labels": [], "gaps": []},
-        ),
         ("reviewer", {"gaps": []}, {"assessment": "Checked", "gaps": [], "conflicts": []}),
     ],
 )
@@ -292,4 +328,74 @@ def test_native_output_keeps_validation_and_bounded_retries(
             asyncio.run(run())
     else:
         asyncio.run(run())
+    assert len(requests) == runner.budget.requests == 2
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected_effort"),
+    [
+        ("https://api.deepseek.com", "medium"),
+        ("https://agi.tongji.edu.cn/v1", "high"),
+    ],
+)
+@pytest.mark.parametrize("always_invalid", [False, True])
+def test_plain_tool_researcher_keeps_citation_validation_and_retries(
+    monkeypatch, base_url, expected_effort, always_invalid
+):
+    original_client = httpx.AsyncClient
+    requests = []
+
+    def respond(request):
+        payload = json.loads(request.content)
+        requests.append(payload)
+        assert "text" not in payload
+        assert payload.get("tool_choice") == "auto"
+        assert payload["reasoning"] == {"effort": expected_effort}
+        assert all(
+            tool.get("strict") is False
+            for tool in payload.get("tools", [])
+            if tool.get("type") == "function"
+        )
+        if len(requests) == 1 or always_invalid:
+            answer = "Checked [Web 999]."
+        else:
+            answer = "Checked."
+        return httpx.Response(200, json=response([text(answer)], len(requests)))
+
+    class MockClient(original_client):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs, transport=httpx.MockTransport(respond))
+
+    monkeypatch.setattr(research.httpx, "AsyncClient", MockClient)
+    prepared = PreparedResearch(
+        "plain-researcher",
+        1,
+        1,
+        ResearchCommand("核查证据"),
+        ProviderConfig(
+            1, "p", base_url, "DeepSeek-V4.1-Flash", "test-key", "custom"
+        ),
+        (),
+        (),
+    )
+    runner = research.PydanticResearchRunner(prepared)
+
+    async def run():
+        runner._build_agents()
+        try:
+            return await runner._agents["researcher"].run(
+                "Research the evidence",
+                deps=research.ResearcherDeps(runner, "researcher-1", 0),
+                usage=runner.usage,
+                usage_limits=runner._usage_limits,
+            )
+        finally:
+            await runner._client.close()
+
+    if always_invalid:
+        with pytest.raises(UnexpectedModelBehavior):
+            asyncio.run(run())
+    else:
+        result = asyncio.run(run())
+        assert result.output == "Checked."
     assert len(requests) == runner.budget.requests == 2

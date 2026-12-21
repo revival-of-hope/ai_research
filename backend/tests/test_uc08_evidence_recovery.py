@@ -286,6 +286,14 @@ def _responses_stub(monkeypatch, payloads, answer):
     return asyncio, comparison, provider, requests
 
 
+def _request_instructions(body):
+    instructions = body.get("instructions")
+    if isinstance(instructions, str) and instructions:
+        return instructions
+    content = body["input"][0]["content"]
+    return content if isinstance(content, str) else str(content)
+
+
 def test_run_summary_prompt_reports_what_is_reported(monkeypatch):
     asyncio, comparison, provider, requests = _responses_stub(
         monkeypatch, None,
@@ -301,7 +309,7 @@ def test_run_summary_prompt_reports_what_is_reported(monkeypatch):
         },
         "top-1 accuracy (target model MobileNetV2, Table 4)",
     ))
-    assert "evaluation summary written by" in requests[0]["input"][0]["content"]
+    assert "evaluation summary written by" in _request_instructions(requests[0])
     assert result["dataset"] == Evidence("ImageNet", "Dataset: ImageNet", 9)
     # The model returned only one field; the explicit label lines describe the rest.
     assert result["model"].value == "MobileNetV2 (1.4)"
@@ -324,7 +332,7 @@ def test_paper_prompt_keeps_the_target_row_constraints(monkeypatch):
         },
         "top-1 error (target model ResNet-50; Table 3, 10-crop ImageNet validation)",
     ))
-    instructions = requests[0]["input"][0]["content"]
+    instructions = _request_instructions(requests[0])
     assert "research paper" in instructions
     assert "ImageNet-22K" in instructions
     assert "evaluation summary written by" not in instructions

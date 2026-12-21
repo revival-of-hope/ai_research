@@ -1,6 +1,7 @@
 """Responses request settings shared by connectivity checks and research."""
 
 from dataclasses import replace
+from urllib.parse import urlparse
 
 from pydantic_ai.usage import UsageLimits
 
@@ -26,9 +27,57 @@ def configured_research_limits(command: ResearchCommand) -> ResearchLimits:
     )
 
 
-def responses_settings() -> dict:
-    """Use the same medium reasoning default for every conversation mode."""
-    return {"openai_store": False, "openai_reasoning_effort": "medium"}
+def _host(base_url: str | None) -> str:
+    if not base_url:
+        return ""
+    try:
+        return (urlparse(base_url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def is_deepseek_responses(
+    base_url: str | None, provider_type: str | None = None, model: str | None = None,
+) -> bool:
+    host = _host(base_url)
+    return (
+        provider_type == "deepseek"
+        or host in {"api.deepseek.com", "agi.tongji.edu.cn"}
+    )
+
+
+def reasoning_effort_for(
+    base_url: str | None, provider_type: str | None = None, model: str | None = None,
+) -> str:
+    """Known Responses capabilities override the common medium default.
+
+    The Tongji gateway rejects ``medium`` for its hosted DeepSeek V4.1 model and
+    accepts ``high`` with non-strict function tools.
+    """
+    if _host(base_url) == "agi.tongji.edu.cn":
+        return "high"
+    return "medium"
+
+
+def function_tools_strict(
+    base_url: str | None, provider_type: str | None = None, model: str | None = None,
+) -> bool | None:
+    """Disable strict JSON-schema tool grammar where the backend rejects it."""
+    if is_deepseek_responses(base_url, provider_type, model):
+        return False
+    return None
+
+
+def responses_settings(
+    base_url: str | None = None,
+    provider_type: str | None = None,
+    model: str | None = None,
+) -> dict:
+    """Use one shared default unless a known provider capability requires another."""
+    return {
+        "openai_store": False,
+        "openai_reasoning_effort": reasoning_effort_for(base_url, provider_type, model),
+    }
 
 
 def unrestricted_usage_limits() -> UsageLimits:

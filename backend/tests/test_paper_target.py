@@ -2,9 +2,13 @@
 
 from app.domain.comparison import normalize_source_text
 from app.domain.paper_target import (
+    evidence_location,
     extract_table_rows,
     locate_paper_result,
+    normalize_object_label,
+    parse_table_label,
     rank_paper_chunks,
+    table_reference_tokens,
 )
 
 CONVNEXT_19 = """\
@@ -436,3 +440,81 @@ def test_extract_table_rows_keeps_mac_and_accuracy_columns_for_chart_pairing():
     assert extract_table_rows(
         _mambaout_chunks(), "top-1 accuracy", "Table 2", "ImageNet, 224x224",
     ) == []
+
+
+def test_table_labels_keep_letter_roman_prefix_and_subtable_identity():
+    assert parse_table_label("Table C") == ("c", None)
+    assert parse_table_label("Table B") == ("b", None)
+    assert parse_table_label("Table VII") == ("vii", None)
+    assert parse_table_label("Table VIII") == ("viii", None)
+    assert parse_table_label("Table A.1") == ("a.1", None)
+    assert parse_table_label("Table S1") == ("s1", None)
+    assert parse_table_label("Table 1(b)") == ("1", "(b)")
+    assert normalize_object_label("Figure S1") == "figure s1"
+    assert table_reference_tokens("Compare Table VII/VIII and Table C/B") == {
+        "vii", "viii", "c", "b",
+    }
+    assert table_reference_tokens("Table of Contents") == set()
+
+
+def test_letter_and_roman_tables_are_not_matched_to_other_numbers():
+    appendix = [(
+        1,
+        (
+            "Table C. Detection results on COCO val2017.\n"
+            "Model Top-1 Acc.\n"
+            "RT-DETR-R50 conv 55.3%\n"
+        ),
+    )]
+    roman = [(
+        2,
+        (
+            "Table VII. Segmentation results.\n"
+            "Model Top-1 Acc.\n"
+            "Mask2Former ssm 71.4%\n"
+        ),
+    )]
+    assert locate_paper_result(
+        appendix, "top-1 accuracy", "RT-DETR-R50", "Table C",
+    ).value == "55.3%"
+    assert locate_paper_result(
+        appendix, "top-1 accuracy", "RT-DETR-R50", "Table B",
+    ) is None
+    assert locate_paper_result(
+        roman, "top-1 accuracy", "Mask2Former", "Table VIII",
+    ) is None
+    assert locate_paper_result(
+        roman, "top-1 accuracy", "Mask2Former", "Table VII",
+    ).value == "71.4%"
+
+
+def test_location_does_not_borrow_neighbouring_caption_or_appendix_section():
+    chunks = [
+        {
+            "id": 10, "ordinal": 10, "document_id": 1,
+            "content": "Appendix B\nTable 26. Previous experiment.\n",
+        },
+        {
+            "id": 11, "ordinal": 11, "document_id": 1,
+            "content": "PaLM 540B 43.0\n",
+        },
+        {
+            "id": 12, "ordinal": 12, "document_id": 1,
+            "content": "Table 27. Current experiment.\nMore rows.\n",
+        },
+    ]
+    assert evidence_location(chunks, 11) == {}
+    same_chunk = [{
+        "id": 20, "ordinal": 1, "document_id": 1,
+        "content": "Appendix D\nTable 27. Current experiment.\nPaLM 540B 43.0\n",
+    }]
+    assert evidence_location(same_chunk, 20) == {"table": "table 27"}
+    ambiguous_captions = [{
+        "id": 30, "ordinal": 1, "document_id": 1,
+        "content": (
+            "Table B. Previous experiment.\n"
+            "PaLM 540B 43.0\n"
+            "Table 27. Current experiment.\n"
+        ),
+    }]
+    assert evidence_location(ambiguous_captions, 30) == {}

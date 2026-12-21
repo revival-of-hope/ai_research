@@ -140,18 +140,20 @@ def test_legacy_upgrade_downgrade_and_reupgrade_preserve_data(monkeypatch):
 
             def verify_new_defaults():
                 assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
-                    "0013_comparison_chart",
+                    "0015_research_attachments",
                 )
                 assert connection.execute(
                     "SELECT sources,events,usage,run_id,status FROM message"
                 ).fetchone() == ([], [], {}, None, "completed")
-                assert {"provider_name", "model", "sources", "events", "usage"} <= set(
+                assert {"provider_name", "model", "sources", "events", "usage", "document_ids",
+                        "comparison_ids", "comparison_versions", "proposals"} <= set(
                     columns("research_run")
                 )
                 assert {
                     "id", "user_id", "paper_document_id", "run_document_id",
                     "paper_name", "run_name", "provider_id", "metric", "status",
                     "fields", "created_at", "conversation_id", "target", "comparability", "chart",
+                    "revision", "materials", "extra_conditions",
                 } <= set(columns("comparison_record"))
                 assert connection.execute(
                     "SELECT DISTINCT provider_type FROM api_provider"
@@ -179,9 +181,10 @@ def test_legacy_upgrade_downgrade_and_reupgrade_preserve_data(monkeypatch):
             )
             connection.execute("DELETE FROM api_provider WHERE id=%s", (disposable_id,))
             assert connection.execute(
-                "SELECT provider_id FROM research_run WHERE id=%s",
+                "SELECT provider_id,document_ids,comparison_ids,comparison_versions,proposals "
+                "FROM research_run WHERE id=%s",
                 (run_id,),
-            ).fetchone() == (None,)
+            ).fetchone() == (None, [], [], {}, [])
             connection.execute("DELETE FROM research_run WHERE id=%s", (run_id,))
             verify_legacy()
 
@@ -244,6 +247,9 @@ def test_existing_checks_are_backfilled_into_owned_history_without_changing_snap
             assert connection.execute(
                 "SELECT target, comparability, chart FROM comparison_record ORDER BY id"
             ).fetchall() == [(None, None, None), (None, None, None)]
+            assert connection.execute(
+                "SELECT revision, materials, extra_conditions FROM comparison_record ORDER BY id"
+            ).fetchall() == [(1, [], []), (1, [], [])]
             histories = connection.execute(
                 "SELECT r.user_id,c.user_id,r.created_at=c.created_at,c.title "
                 "FROM comparison_record r JOIN conversation c ON c.id=r.conversation_id"

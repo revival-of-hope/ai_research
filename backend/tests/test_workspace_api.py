@@ -490,10 +490,35 @@ def test_http_quick_answer_bypasses_research_and_restores_mode(workspace, monkey
             "created_at": 1,
             "status": "completed",
             "model": "my-actual-model",
-            "output": [],
+            "output": [
+                {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{
+                        "type": "output_text",
+                        "text": "你好！",
+                        "annotations": [],
+                    }],
+                }
+            ],
             "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
         }
         events = [
+            {
+                "type": "response.created",
+                "sequence_number": 0,
+                "response": {
+                    "id": "resp_1",
+                    "object": "response",
+                    "created_at": 1,
+                    "status": "in_progress",
+                    "model": "my-actual-model",
+                    "output": [],
+                    "usage": None,
+                },
+            },
             {
                 "type": "response.output_text.delta",
                 "delta": "你好！",

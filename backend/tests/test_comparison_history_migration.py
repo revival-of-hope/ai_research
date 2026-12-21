@@ -57,12 +57,16 @@ def test_upgrade_preserves_old_checks_and_adds_owned_research_history():
         with Operations.context(context):
             migration("0012_comparison_target").upgrade()
             migration("0013_comparison_chart").upgrade()
+            migration("0014_comparison_materials_revision").upgrade()
         new_table = sa.Table("comparison_record", sa.MetaData(), autoload_with=connection)
         rows = connection.execute(sa.select(new_table)).mappings().all()
         assert len({row["conversation_id"] for row in rows}) == 2
         assert sorted(len(row["fields"]) for row in rows) == [9, 10]
         for row in rows:
             assert row["target"] is row["comparability"] is row["chart"] is None
+            assert row["revision"] == 1
+            assert row["materials"] == []
+            assert row["extra_conditions"] == []
             history = connection.execute(sa.select(Conversation.__table__).where(
                 Conversation.id == row["conversation_id"],
             )).mappings().one()
@@ -73,6 +77,7 @@ def test_upgrade_preserves_old_checks_and_adds_owned_research_history():
             Conversation.id == 1,
         )).scalar_one() == "已有研究，请保留"
         with Operations.context(context):
+            migration("0014_comparison_materials_revision").downgrade()
             migration("0013_comparison_chart").downgrade()
             migration("0012_comparison_target").downgrade()
             migration("0011_research_comparisons").downgrade()

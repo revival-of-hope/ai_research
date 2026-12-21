@@ -50,7 +50,29 @@ def frames(*, answer="你好！", native=False, terminal="completed", omit_sourc
         "start_index": 0,
         "end_index": len(answer),
     }
-    events = [{"type": "response.reasoning_text.delta", "delta": "PRIVATE_THINKING"}]
+    events = [
+        {
+            "type": "response.created",
+            "sequence_number": 0,
+            "response": {
+                "id": "resp_1",
+                "object": "response",
+                "created_at": 1,
+                "model": "model",
+                "status": "in_progress",
+                "output": [],
+                "usage": None,
+            },
+        },
+        {
+            "type": "response.reasoning_text.delta",
+            "delta": "PRIVATE_THINKING",
+            "item_id": "rs_1",
+            "output_index": 0,
+            "content_index": 0,
+            "sequence_number": 1,
+        },
+    ]
     if native:
         events.append(
             {
@@ -162,7 +184,7 @@ def test_quick_answer_is_one_medium_request_with_history_and_no_research():
 def test_quick_openai_search_is_in_the_same_request_and_preserves_citations():
     def respond(request):
         payload = json.loads(request.content)
-        assert payload["tools"] == [{"type": "web_search"}]
+        assert payload["tools"] == [{"type": "web_search", "search_context_size": "medium"}]
         assert "max_tool_calls" not in payload
         assert payload["include"] == ["web_search_call.action.sources"]
         return httpx.Response(
@@ -238,7 +260,9 @@ def test_quick_deepseek_search_and_selected_documents_feed_one_model_call():
     def respond(request):
         calls.append("model")
         payload = json.loads(request.content)
-        assert "tools" not in payload  # Flash does not support the native search tool.
+        tool_names = {tool["name"] for tool in payload.get("tools", [])}
+        assert "search_web" not in tool_names
+        assert tool_names == {"search_materials", "read_evidence"}
         assert (
             "[Local 1]" in payload["instructions"] and "Local evidence" in payload["instructions"]
         )
@@ -393,3 +417,84 @@ def test_completed_response_is_not_downgraded_by_a_broken_tail_connection():
             assert closed.is_set()
 
     asyncio.run(scenario())
+
+
+def test_tongji_responses_uses_high_non_strict_tools_and_auto_choice():
+    import httpx
+
+    from app.domain.research import PreparedResearch, ProviderConfig, ResearchCommand
+
+    prepared_tongji = PreparedResearch(
+        "tongji-run",
+        1,
+        1,
+        ResearchCommand("比较结果", mode="quick", comparison_ids=(40,)),
+        ProviderConfig(
+            1,
+            "Tongji",
+            "https://agi.tongji.edu.cn/v1",
+            "DeepSeek-V4.1-Flash",
+            "test-key",
+            "custom",
+        ),
+        (),
+        (),
+        comparisons=({
+            "id": 40,
+            "revision": 1,
+            "status": "pending",
+            "metric": "top-1 accuracy",
+            "paper_document_id": 1,
+            "run_document_id": 2,
+            "paper_name": "paper.md",
+            "run_name": "run.md",
+            "target": None,
+            "comparability": None,
+            "fields": [{
+                "key": "value",
+                "label": "指标数值",
+                "paper": {"value": "82.7%", "excerpt": "82.7%", "chunk_id": 1, "document_id": 1},
+                "run": {"value": "83.4%", "excerpt": "83.4%", "chunk_id": 2, "document_id": 2},
+                "status": "aligned",
+                "review_status": "pending",
+                "note": "",
+            }],
+            "extra_conditions": [],
+            "materials": [],
+        },),
+    )
+    observed = []
+
+    def respond(request):
+        payload = json.loads(request.content)
+        observed.append(payload)
+        assert payload["reasoning"] == {"effort": "high"}
+        assert payload["tool_choice"] == "auto"
+        assert payload["tools"]
+        assert all(
+            tool.get("strict") is False
+            for tool in payload["tools"]
+            if tool.get("type") == "function"
+        )
+        assert not any(tool.get("type") == "web_search" for tool in payload["tools"])
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=frames(answer="Tongji 回答"),
+        )
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            client = AsyncOpenAI(
+                base_url="https://agi.tongji.edu.cn/v1",
+                api_key="test-key",
+                http_client=http,
+            )
+            runner = DirectAnswerRunner(prepared_tongji, client=client)
+            events = [event async for event in runner.stream()]
+            assert runner.result.content == "Tongji 回答"
+            assert runner.result.usage["requests"] == 1
+            assert [event.type for event in events] == ["content"]
+
+    asyncio.run(scenario())
+    assert len(observed) == 1

@@ -2,7 +2,8 @@
 
 import re
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from dataclasses import field as dataclass_field
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
@@ -13,6 +14,7 @@ FieldKey = Literal[
 FieldStatus = Literal["aligned", "mismatch", "questionable", "unknown"]
 ReviewStatus = Literal["pending", "confirmed", "unresolved"]
 ComparabilityStatus = Literal["conflict", "insufficient", "questionable", "comparable"]
+SourceType = Literal["extracted", "manual", "derived", "legacy"]
 
 FIELD_LABELS: dict[str, str] = {
     "dataset": "数据集",
@@ -49,6 +51,32 @@ class Evidence:
     value: str | None = None
     excerpt: str | None = None
     chunk_id: int | None = None
+    document_id: int | None = dataclass_field(default=None, compare=False)
+    source_type: SourceType = dataclass_field(default="extracted", compare=False)
+    scope: str = dataclass_field(default="", compare=False)
+    location: dict[str, str] = dataclass_field(default_factory=dict, compare=False)
+    supporting_refs: list[dict] = dataclass_field(default_factory=list, compare=False)
+
+
+@dataclass
+class ExtraConditionCandidate:
+    key: str
+    label: str
+    evidence: Evidence
+    scope: str = ""
+
+
+class EvidenceMap(dict[str, Evidence]):
+    """Standard field evidence plus optional task-specific conditions."""
+
+    def __init__(
+        self,
+        *args,
+        extra_conditions: list[ExtraConditionCandidate] | None = None,
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self.extra_conditions = list(extra_conditions or [])
 
 
 @dataclass
@@ -60,6 +88,18 @@ class ComparedField:
     status: FieldStatus
     review_status: ReviewStatus = "pending"
     note: str = ""
+
+
+@dataclass
+class ExtraCondition:
+    key: str
+    label: str
+    paper: Evidence
+    run: Evidence
+    status: FieldStatus
+    review_status: ReviewStatus = "pending"
+    note: str = ""
+    scope: str = ""
 
 
 def normalize_source_text(value: str | None) -> str:
@@ -318,9 +358,22 @@ def _metric_status(paper: str, run: str) -> FieldStatus:
     if (paper_top is None) != (run_top is None):
         # One side names a top-N cut-off and the other does not: not comparable.
         return "unknown"
+    # Explicit detection/segmentation columns denote different measurements.
+    # Keep additional task and protocol qualifiers subject to the evidence checks.
+    column = re.compile(r"\b(?:ap(?:val)?(?:50|75|s|m|l)?|pq|miou)\b")
+    paper_columns = {term.replace("val", "") for term in column.findall(paper)}
+    run_columns = {term.replace("val", "") for term in column.findall(run)}
+    if len(paper_columns) == len(run_columns) == 1 and paper_columns != run_columns:
+        return "mismatch"
     if not _metric_kind(paper) or not _metric_kind(run):
         return "unknown"
     return "mismatch"
+
+
+def metric_compatibility_status(
+    paper: str | None, run: str | None,
+) -> FieldStatus:
+    return _metric_status(_normalized_metric(paper), _normalized_metric(run))
 
 
 def _comparison_value(key: str | None, value: str | None) -> str:
@@ -334,7 +387,7 @@ def _comparison_value(key: str | None, value: str | None) -> str:
         return _normalized_dataset(value)
     if key == "split":
         return _normalized_split(value)
-    return _normalized(value)
+    return _normalized_value(value)
 
 
 def _normalized_value(value: str | None) -> str:
@@ -649,6 +702,93 @@ def build_fields(paper: dict[str, Evidence], run: dict[str, Evidence]) -> list[C
     ])
 
 
+_EXTRA_KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_EXTRA_LABEL = re.compile(r"^[^\x00-\x1f]{1,80}$")
+
+
+def normalize_extra_key(key: str | None) -> str:
+    value = (key or "").strip().casefold()
+    value = re.sub(r"[^a-z0-9]+", "_", value).strip("_")
+    if not value or not value[0].isalpha():
+        value = f"condition_{value}" if value else ""
+    return value[:40] if _EXTRA_KEY.fullmatch(value[:40]) else ""
+
+
+def build_extra_conditions(
+    paper: EvidenceMap | dict[str, Evidence],
+    run: EvidenceMap | dict[str, Evidence],
+) -> list[ExtraCondition]:
+    paper_items = (
+        paper.extra_conditions if isinstance(paper, EvidenceMap) else []
+    )
+    run_items = run.extra_conditions if isinstance(run, EvidenceMap) else []
+    paper_by_key: dict[str, ExtraConditionCandidate] = {}
+    run_by_key: dict[str, ExtraConditionCandidate] = {}
+    order: list[str] = []
+    for target, items in ((paper_by_key, paper_items), (run_by_key, run_items)):
+        for item in items:
+            key = normalize_extra_key(item.key)
+            if not key or key in FIELD_LABELS or key in target:
+                continue
+            target[key] = item
+            if key not in order:
+                order.append(key)
+    conditions: list[ExtraCondition] = []
+    for key in order:
+        left = paper_by_key.get(key)
+        right = run_by_key.get(key)
+        paper_evidence = left.evidence if left else Evidence()
+        run_evidence = right.evidence if right else Evidence()
+        label = (left or right).label.strip() if (left or right) else key
+        if not label or not _EXTRA_LABEL.fullmatch(label):
+            label = key
+        scopes = [
+            scope for scope in (
+                (left.scope if left else "").strip(),
+                (right.scope if right else "").strip(),
+            ) if scope
+        ]
+        scope = "；".join(dict.fromkeys(scopes))
+        conditions.append(ExtraCondition(
+            key=key,
+            label=label,
+            paper=paper_evidence,
+            run=run_evidence,
+            status=field_status(paper_evidence, run_evidence, key),
+            scope=scope,
+        ))
+    return conditions
+
+
+def read_extra_conditions(rows: list[dict] | None) -> list[ExtraCondition]:
+    conditions: list[ExtraCondition] = []
+    for row in rows or []:
+        key = normalize_extra_key(str(row.get("key") or ""))
+        if not key:
+            continue
+        paper = dict(row.get("paper") or {})
+        run = dict(row.get("run") or {})
+        if not paper.get("source_type"):
+            paper["source_type"] = "legacy"
+        if not run.get("source_type"):
+            run["source_type"] = "legacy"
+        conditions.append(ExtraCondition(
+            key=key,
+            label=str(row.get("label") or key)[:80],
+            paper=Evidence(**paper),
+            run=Evidence(**run),
+            status=row.get("status", "unknown"),
+            review_status=row.get("review_status", "pending"),
+            note=str(row.get("note") or "")[:1000],
+            scope=str(row.get("scope") or "")[:300],
+        ))
+    return conditions
+
+
+def extra_condition_dicts(conditions: list[ExtraCondition]) -> list[dict]:
+    return [asdict(item) for item in conditions]
+
+
 _REASON_LABELS: dict[str, str] = {
     **FIELD_LABELS,
     "preprocessing": "评估方式或预处理",
@@ -784,6 +924,7 @@ def _numeric_summary(
 def assess_comparability(
     fields: list[ComparedField], *, require_version: bool = False,
     require_seed: bool = False, target_missing: bool = False,
+    extra_conditions: list[ExtraCondition] | None = None,
 ) -> dict:
     """Summarize conditions in four levels and compute numeric difference separately.
 
@@ -891,11 +1032,29 @@ def assess_comparability(
         status = "questionable"
     else:
         status = "comparable"
-    return {
+    assessment = {
         "status": status,
         "reasons": reasons,
         "numeric": _numeric_summary(fields, status),
     }
+    if extra_conditions:
+        pending = [
+            item for item in extra_conditions
+            if item.status != "aligned" or item.review_status != "confirmed"
+        ]
+        names = "、".join(item.label for item in pending[:6])
+        if len(pending) > 6:
+            names += f"等 {len(pending)} 项"
+        assessment["coverage"] = {
+            "scope": "general_conditions",
+            "complete": not pending,
+            "pending_conditions": [item.key for item in pending],
+            "message": (
+                "" if not pending
+                else f"以下结论仅覆盖通用条件，另有任务条件待确认：{names}"
+            ),
+        }
+    return assessment
 
 
 def update_field(
@@ -903,36 +1062,94 @@ def update_field(
     review_status: ReviewStatus, note: str, *,
     paper_evidence: Evidence | None = None,
     run_evidence: Evidence | None = None,
+    replace_values: bool = False,
 ) -> ComparedField:
-    if review_status not in {"confirmed", "unresolved"}:
-        raise ValueError("请选择确认或标记未解决")
+    if review_status not in {"pending", "confirmed", "unresolved"}:
+        raise ValueError("复核状态无效")
     if len(note) > 1000:
         raise ValueError("复核备注不能超过 1000 字")
-    paper = Evidence(paper_value.strip() or None if paper_value is not None else None,
-                     paper_evidence.excerpt if paper_evidence is not None else item.paper.excerpt,
-                     paper_evidence.chunk_id if paper_evidence is not None else item.paper.chunk_id)
-    run = Evidence(run_value.strip() or None if run_value is not None else None,
-                   run_evidence.excerpt if run_evidence is not None else item.run.excerpt,
-                   run_evidence.chunk_id if run_evidence is not None else item.run.chunk_id)
+    if replace_values:
+        paper_final = paper_value.strip() or None if paper_value is not None else None
+        run_final = run_value.strip() or None if run_value is not None else None
+    else:
+        paper_final = paper_value.strip() or None if paper_value is not None else item.paper.value
+        run_final = run_value.strip() or None if run_value is not None else item.run.value
+    paper = replace(
+        item.paper if paper_evidence is None else paper_evidence,
+        value=paper_final,
+    )
+    run = replace(
+        item.run if run_evidence is None else run_evidence,
+        value=run_final,
+    )
     return ComparedField(
         key=item.key, label=item.label, paper=paper, run=run,
         status=field_status(paper, run, item.key), review_status=review_status, note=note,
     )
 
 
+def update_extra_condition(
+    item: ExtraCondition, paper_value: str | None, run_value: str | None,
+    review_status: ReviewStatus, note: str, *,
+    paper_evidence: Evidence | None = None,
+    run_evidence: Evidence | None = None,
+    label: str | None = None,
+    scope: str | None = None,
+    replace_values: bool = False,
+) -> ExtraCondition:
+    if review_status not in {"pending", "confirmed", "unresolved"}:
+        raise ValueError("复核状态无效")
+    if len(note) > 1000:
+        raise ValueError("任务条件备注不能超过 1000 字")
+    if replace_values:
+        paper_final = paper_value.strip() or None if paper_value is not None else None
+        run_final = run_value.strip() or None if run_value is not None else None
+    else:
+        paper_final = paper_value.strip() or None if paper_value is not None else item.paper.value
+        run_final = run_value.strip() or None if run_value is not None else item.run.value
+    paper = replace(
+        item.paper if paper_evidence is None else paper_evidence,
+        value=paper_final,
+    )
+    run = replace(
+        item.run if run_evidence is None else run_evidence,
+        value=run_final,
+    )
+    final_label = (label if label is not None else item.label).strip()
+    if not final_label or len(final_label) > 80:
+        raise ValueError("任务条件名称应包含 1 至 80 个字符")
+    final_scope = (scope if scope is not None else item.scope).strip()
+    if len(final_scope) > 300:
+        raise ValueError("任务条件适用范围不能超过 300 字")
+    return ExtraCondition(
+        key=item.key, label=final_label, paper=paper, run=run,
+        status=field_status(paper, run, item.key), review_status=review_status,
+        note=note, scope=final_scope,
+    )
+
+
 def read_fields(rows: list[dict]) -> list[ComparedField]:
+    def evidence(row: dict) -> Evidence:
+        payload = dict(row)
+        if not payload.get("source_type"):
+            payload["source_type"] = "legacy"
+        return Evidence(**payload)
+
     fields = [
         ComparedField(
             key=row["key"], label=row["label"],
-            paper=Evidence(**row["paper"]), run=Evidence(**row["run"]),
+            paper=evidence(row["paper"]), run=evidence(row["run"]),
             status=row["status"], review_status=row["review_status"], note=row["note"],
         )
         for row in rows
     ]
     for field in fields:
-        if field.status == "unknown" and field.key == "dataset":
-            if field_status(field.paper, field.run, field.key) == "questionable":
-                field.status = "questionable"
+        if (
+            field.status == "unknown"
+            and field.key == "dataset"
+            and field_status(field.paper, field.run, field.key) == "questionable"
+        ):
+            field.status = "questionable"
     return fields
 
 
@@ -940,6 +1157,10 @@ def field_dicts(fields: list[ComparedField]) -> list[dict]:
     return [asdict(item) for item in fields]
 
 
-def confirm_fields(fields: list[ComparedField]) -> None:
-    if any(item.review_status == "pending" for item in fields):
+def confirm_fields(
+    fields: list[ComparedField], extra_conditions: list[ExtraCondition] | None = None,
+) -> None:
+    if any(item.review_status == "pending" for item in fields) or any(
+        item.review_status == "pending" for item in (extra_conditions or [])
+    ):
         raise ComparisonConflict("还有内容尚未检查，请逐项确认或标记为未解决后再保存")

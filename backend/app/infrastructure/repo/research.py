@@ -4,6 +4,7 @@ from uuid import uuid4
 from sqlalchemy import delete
 from sqlmodel import Session, select
 
+from app.domain.comparison import ComparisonNotFound
 from app.domain.research import (
     ConversationNotFound,
     ConversationRecord,
@@ -64,15 +65,21 @@ class SqlResearchRepository:
             .order_by(Message.created_at, Message.id)
         ).all()
         # Return snapshots: no lazy ORM objects can outlive the short transaction.
-        run_modes = dict(
-            self.session.exec(
-                select(ResearchRun.id, ResearchRun.mode).where(
-                    ResearchRun.conversation_id == conversation_id, ResearchRun.user_id == user_id
-                )
-            ).all()
-        )
+        run_rows = self.session.exec(
+            select(ResearchRun.id, ResearchRun.mode, ResearchRun.comparison_versions).where(
+                ResearchRun.conversation_id == conversation_id,
+                ResearchRun.user_id == user_id,
+            )
+        ).all()
+        run_modes = {row[0]: row[1] for row in run_rows}
+        run_versions = {row[0]: dict(row[2] or {}) for row in run_rows}
         return [
-            row.model_dump() | {"thinking": None, "mode": run_modes.get(row.run_id, "deep")}
+            row.model_dump()
+            | {
+                "thinking": None,
+                "mode": run_modes.get(row.run_id, "deep"),
+                "comparison_versions": run_versions.get(row.run_id, {}),
+            }
             for row in rows
         ]
 
@@ -83,7 +90,45 @@ class SqlResearchRepository:
             .where(ResearchRun.conversation_id == conversation_id)
             .order_by(ResearchRun.created_at.desc(), ResearchRun.id.desc())
         ).all()
-        return [row.model_dump() for row in rows]
+        result = []
+        for row in rows:
+            public = row.model_dump()
+            public.pop("proposals", None)
+            public["proposal_states"] = {
+                str(item["proposal_id"]): str(item.get("status") or "pending")
+                for item in (row.proposals or [])
+                if isinstance(item, dict) and item.get("proposal_id")
+            }
+            result.append(public)
+        return result
+
+    def get_run(self, user_id: int, run_id: str) -> dict:
+        row = self.session.get(ResearchRun, run_id)
+        if row is None or row.user_id != user_id:
+            raise ConversationNotFound("研究运行不存在")
+        return row.model_dump()
+
+    def get_run_for_update(self, user_id: int, run_id: str) -> dict:
+        row = self.session.exec(
+            select(ResearchRun)
+            .where(ResearchRun.id == run_id, ResearchRun.user_id == user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).first()
+        if row is None:
+            raise ConversationNotFound("研究运行不存在")
+        return row.model_dump()
+
+    def update_proposals(
+        self, user_id: int, run_id: str, proposals: list[dict],
+    ) -> dict:
+        row = self.session.get(ResearchRun, run_id)
+        if row is None or row.user_id != user_id:
+            raise ConversationNotFound("研究运行不存在")
+        row.proposals = list(proposals)
+        self.session.add(row)
+        self.session.flush()
+        return row.model_dump()
 
     def rename(self, user_id: int, conversation_id: int, title: str) -> ConversationRecord:
         conversation = self._owned(user_id, conversation_id)
@@ -110,8 +155,40 @@ class SqlResearchRepository:
 
     def start(self, user_id: int, command: ResearchCommand) -> PreparedResearch:
         provider = self._provider(user_id, command.provider_id)
+        document_ids = tuple(dict.fromkeys(int(value) for value in command.document_ids))
+        comparison_ids = tuple(dict.fromkeys(int(value) for value in command.comparison_ids))
+        selected_doc_rows = (
+            selected_documents(self.session, user_id, document_ids) if document_ids else {}
+        )
+        comparisons: list[dict] = []
+        comparison_versions: dict[str, int] = {}
+        if comparison_ids:
+            rows = self.session.exec(
+                select(ComparisonRecord).where(
+                    ComparisonRecord.id.in_(comparison_ids),
+                    ComparisonRecord.user_id == user_id,
+                )
+            ).all()
+            by_id = {int(row.id): row for row in rows}
+            missing = [value for value in comparison_ids if value not in by_id]
+            if missing:
+                raise ComparisonNotFound("选中的核验记录不存在或无权访问")
+            for value in comparison_ids:
+                snapshot = by_id[value].model_dump(mode="json")
+                revision = int(snapshot.get("revision") or 1)
+                snapshot["revision"] = revision
+                comparisons.append(snapshot)
+                comparison_versions[str(value)] = revision
         if command.document_ids:
-            selected_documents(self.session, user_id, command.document_ids)
+            documents = tuple(
+                {
+                    "id": document_id,
+                    "filename": str(selected_doc_rows[document_id].filename),
+                }
+                for document_id in document_ids
+            )
+        else:
+            documents = ()
         history = ()
         if command.conversation_id is not None:
             conversation = self._owned(user_id, command.conversation_id)
@@ -148,12 +225,16 @@ class SqlResearchRepository:
                 model=provider.model,
                 question=command.question.strip(),
                 mode=command.mode,
+                document_ids=list(document_ids),
+                comparison_ids=list(comparison_ids),
+                comparison_versions=comparison_versions,
+                proposals=[],
             )
         )
         conversation.updated_at = datetime.now(UTC)
         self.session.add(conversation)
         chunks = retrieve_chunks(
-            self.session, user_id, command.question, list(command.document_ids)
+            self.session, user_id, command.question, list(document_ids)
         )
         return PreparedResearch(
             run_id=run_id,
@@ -163,6 +244,9 @@ class SqlResearchRepository:
             provider=provider,
             history=history,
             local_chunks=tuple(chunks),
+            documents=documents,
+            comparisons=tuple(comparisons),
+            comparison_versions=comparison_versions,
         )
 
     def finish(
@@ -182,6 +266,7 @@ class SqlResearchRepository:
         run.sources = list(result.sources)
         run.events = list(result.events)
         run.usage = dict(result.usage)
+        run.proposals = list(result.proposals) if status == "completed" else []
         run.error = error
         run.finished_at = datetime.now(UTC)
         self.session.add(run)

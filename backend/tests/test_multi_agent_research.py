@@ -47,7 +47,7 @@ def models(researcher=None, *, two_steps=False):
             call_tools=[],
             custom_output_args={"assessment": "Evidence checked", "gaps": [], "conflicts": []},
         ),
-        "synthesizer": TestModel(call_tools=[], custom_output_text="Research report [Web 1]."),
+        "synthesizer": TestModel(call_tools=[], custom_output_text="Research report."),
     }
 
 

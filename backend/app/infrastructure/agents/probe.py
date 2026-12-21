@@ -35,7 +35,9 @@ async def probe_provider(preset: ModelPreset):
             agent = Agent(
                 model,
                 name="provider_connection_test",
-                model_settings=responses_settings(),
+                model_settings=responses_settings(
+                    preset.base_url, preset.provider_type, preset.model
+                ),
             )
             async with asyncio.timeout(timeout):
                 result = await agent.run(

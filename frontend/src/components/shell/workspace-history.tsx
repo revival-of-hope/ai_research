@@ -36,7 +36,7 @@ export function WorkspaceHistory(props: WorkspaceHistoryProps) {
   }
 
   return <>
-    <div className="mt-5 flex shrink-0 items-center justify-between px-2"><h2 className="text-xs font-semibold text-slate-500">最近研究</h2><span className="text-[10px] text-slate-400">{props.conversations.length}</span></div>
+    <div className="mt-5 flex shrink-0 items-center justify-between px-2"><h2 className="text-xs font-semibold text-slate-500">最近研究</h2><span className="text-xs text-slate-400">{props.conversations.length}</span></div>
     <label className="mt-2 flex shrink-0 items-center gap-2 rounded-lg border border-transparent px-2 py-2 text-slate-400 focus-within:border-blue-200 focus-within:bg-white"><Search className="size-3.5" /><input aria-label="搜索历史研究" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索历史记录" className="min-w-0 flex-1 bg-transparent text-xs text-slate-600 outline-none placeholder:text-slate-400" />{query && <button onClick={() => setQuery("")} aria-label="清除搜索"><X className="size-3" /></button>}</label>
     <nav aria-label="研究历史" className="mt-1 min-h-28 flex-1 space-y-1 overflow-y-auto overscroll-contain pb-4">
       {props.loading && !props.conversations.length && <div className="space-y-3 px-2 py-3" aria-label="正在加载历史">{[1, 2, 3].map((item) => <div key={item} className="h-5 animate-pulse rounded bg-slate-200/70" />)}</div>}

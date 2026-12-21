@@ -821,7 +821,7 @@ export function ComparisonPage() {
       {setupMode === "auto"
         ? <label className="mt-4 block text-xs font-medium text-slate-700">希望核对什么
           <input value={goal} maxLength={120} onChange={(event) => setGoal(event.target.value)} disabled={busy || !!uploading} placeholder="帮我看看这次运行是否复现了论文结果" className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-normal text-slate-900 outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-500/10 disabled:bg-slate-50" />
-          <span className="mt-1.5 block text-[11px] font-normal leading-5 text-slate-500">可留空按材料识别；也可以在“手动指定目标”中填写要核对的指标和实验、表号和目标模型。</span>
+          <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">可留空按材料识别；也可以在“手动指定目标”中填写要核对的指标和实验、表号和目标模型。</span>
         </label>
         : <details open className="mt-4 rounded-xl border border-slate-200/80 bg-slate-50/50 px-3.5 py-2.5">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-slate-700 [&::-webkit-details-marker]:hidden">
@@ -897,7 +897,7 @@ export function ComparisonPage() {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium tabular-nums text-slate-600">#{row.id}</span>
-              {Number.isInteger(row.revision) && <span className="text-[11px] tabular-nums text-slate-400">v{row.revision}</span>}
+              {Number.isInteger(row.revision) && <span className="text-xs tabular-nums text-slate-400">v{row.revision}</span>}
               <span className="break-words text-sm font-semibold text-slate-900">{row.metric}</span>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">

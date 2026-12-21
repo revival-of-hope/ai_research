@@ -855,7 +855,7 @@ export function ComparisonCharts({
           </div>}
           {csvError && <p role="alert" className="mt-2 rounded-xl bg-amber-50 p-2.5 text-xs text-amber-800">{csvError}</p>}
           {csvRows.length > 0 && <div className="mt-3 max-h-40 overflow-auto rounded-xl border border-slate-200 bg-white">
-            <table className="w-full text-left text-[11px]">
+            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500"><tr><th className="px-2 py-1.5">行</th>{csvColumns.slice(0, 5).map((column) => <th key={column} className="px-2 py-1.5">{column}</th>)}</tr></thead>
               <tbody className="divide-y divide-slate-100">{csvRows.slice(0, 20).map((row) => <tr key={row.line}><td className="px-2 py-1.5 tabular-nums text-slate-500">{row.line}</td>{csvColumns.slice(0, 5).map((column) => <td key={column} className="px-2 py-1.5 text-slate-700">{row.values[column]}</td>)}</tr>)}</tbody>
             </table>
@@ -876,14 +876,14 @@ export function ComparisonCharts({
                   <input value={row.raw_value ?? ""} disabled={final} onChange={(event) => updatePaperRow(index, { raw_value: event.target.value, value: parseNumberCell(event.target.value) })} aria-label={`论文原值 ${index + 1}`} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs tabular-nums" />
                   <input value={row.x ?? ""} disabled={final} onChange={(event) => updatePaperRow(index, { x: event.target.value.trim() ? parseNumberCell(event.target.value) : null })} aria-label={`论文 MACs ${index + 1}`} placeholder="MACs（可选）" className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs" />
                   <div className="flex items-center gap-1.5">
-                    <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium", row.source_type === "auto" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-800")}>{row.source_type === "auto" ? "自动" : "人工"}</span>
+                    <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", row.source_type === "auto" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-800")}>{row.source_type === "auto" ? "自动" : "人工"}</span>
                     <button type="button" disabled={final} onClick={() => void openSourcePicker(index)} className="text-xs font-medium text-blue-700 disabled:opacity-40">选择原文</button>
                     <button type="button" disabled={final} onClick={() => removePaperRow(index)} className="ml-auto text-slate-400 hover:text-red-600 disabled:opacity-40" aria-label={`移除论文行 ${index + 1}`}><Trash2 className="size-3.5" /></button>
                   </div>
                 </div>
                 <textarea value={row.source_excerpt ?? ""} disabled={final} onChange={(event) => updatePaperRow(index, { source_excerpt: event.target.value || null })} rows={2} placeholder="论文原文摘录" className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs" />
                 {sourcePicker === index && <div className="mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-blue-100 bg-blue-50/40 p-2">
-                  {sourceLoading ? <p className="text-xs text-slate-500">正在读取论文片段…</p> : sourceChunks.slice(0, 12).map((chunk) => <button type="button" key={chunk.chunk_id} onClick={() => useSourceChunk(index, chunk)} className="block w-full rounded-lg bg-white p-2 text-left text-[11px] text-slate-700 hover:border-blue-300 border border-transparent"><strong className="block text-slate-500">片段 #{chunk.chunk_id} · 第 {chunk.ordinal + 1} 段{chunkLocation(chunk) ? ` · ${chunkLocation(chunk)}` : ""}</strong><span className="mt-1 block max-h-16 overflow-hidden whitespace-pre-wrap">{chunk.content.slice(0, 180)}…</span></button>)}
+                  {sourceLoading ? <p className="text-xs text-slate-500">正在读取论文片段…</p> : sourceChunks.slice(0, 12).map((chunk) => <button type="button" key={chunk.chunk_id} onClick={() => useSourceChunk(index, chunk)} className="block w-full rounded-lg bg-white p-2 text-left text-xs text-slate-700 hover:border-blue-300 border border-transparent"><strong className="block text-slate-500">片段 #{chunk.chunk_id} · 第 {chunk.ordinal + 1} 段{chunkLocation(chunk) ? ` · ${chunkLocation(chunk)}` : ""}</strong><span className="mt-1 block max-h-16 overflow-hidden whitespace-pre-wrap">{chunk.content.slice(0, 180)}…</span></button>)}
                 </div>}
               </div>)}
             </div>

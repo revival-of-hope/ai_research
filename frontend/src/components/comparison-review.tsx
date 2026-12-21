@@ -700,7 +700,7 @@ export function ComparisonReview({
           <button type="button" onClick={onBack} disabled={busy || savingField !== undefined} className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-blue-700 disabled:opacity-40"><ArrowLeft className="size-3.5" />返回列表</button>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <h2 className="break-words text-xl font-semibold text-slate-900">核验 #{comparison.id} · {comparison.metric}</h2>
-            {Number.isInteger(comparison.revision) && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-600">第 {comparison.revision} 版</span>}
+            {Number.isInteger(comparison.revision) && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium tabular-nums text-slate-600">第 {comparison.revision} 版</span>}
           </div>
           {targetEntries.length > 0 && <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
             {targetEntries.map(([label, entry]) => <div key={label}><dt className="inline">{label}：</dt><dd className="inline font-medium text-slate-800">{entry}</dd></div>)}
@@ -717,7 +717,7 @@ export function ComparisonReview({
               <strong className="block text-base font-semibold">{verdict?.title ?? (legacyBlocked ? "实验条件存在差异或尚未核实" : "已找到的关键条件一致，仍需核对原文")}</strong>
               {primaryReason && <p className="mt-2 flex flex-wrap items-start gap-2 break-words text-xs leading-5 text-slate-800">
                 <span className={cn(
-                  "shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold",
+                  "shrink-0 rounded-md px-1.5 py-0.5 text-xs font-semibold",
                   primaryReason.kind === "conflict" ? "bg-red-100 text-red-800"
                     : primaryReason.kind === "uncertain" ? "bg-sky-100 text-sky-800"
                       : "bg-amber-100 text-amber-800",
@@ -741,16 +741,16 @@ export function ComparisonReview({
         {valueField && <div className="rounded-2xl border border-slate-200/90 bg-slate-50/60 p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-slate-700">{valueField.label}</span>
-            <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", statusPillStyles[valueField.status])}>{comparisonLabels[valueField.status]}</span>
+            <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", statusPillStyles[valueField.status])}>{comparisonLabels[valueField.status]}</span>
           </div>
           <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
             <div className="min-w-0 rounded-xl bg-white px-3 py-2.5">
-              <span className="block text-[11px] font-medium text-slate-500">论文</span>
+              <span className="block text-xs font-medium text-slate-500">论文</span>
               <span className="mt-1 block break-words text-base font-semibold tabular-nums text-slate-900">{valueField.paper.value ?? "未提取"}</span>
             </div>
             <span className="text-xs font-semibold text-slate-400" aria-hidden="true">{valueField.status === "aligned" ? "=" : valueField.status === "mismatch" ? "≠" : "?"}</span>
             <div className={cn("min-w-0 rounded-xl px-3 py-2.5", valueField.status === "mismatch" ? "bg-amber-50" : "bg-white")}>
-              <span className="block text-[11px] font-medium text-slate-500">本次运行</span>
+              <span className="block text-xs font-medium text-slate-500">本次运行</span>
               <span className="mt-1 block break-words text-base font-semibold tabular-nums text-slate-900">{valueField.run.value ?? "未提取"}</span>
             </div>
           </div>
@@ -761,7 +761,7 @@ export function ComparisonReview({
         {summaryField && <button type="button" onClick={openSummaryEvidence} className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-700">{comparisonLabels[summaryField.status] === "存在差异" ? `查看${summaryField.label}依据` : "查看核心依据"}<ChevronRight className="size-3.5" /></button>}
         <Link to={askHref ?? comparisonResearchHref(comparison.id)} className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-100">追问<ChevronRight className="size-3.5" /></Link>
         {onReplaceRun && <button type="button" onClick={onReplaceRun} disabled={busy || savingField !== undefined} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40">换一份运行记录</button>}
-        <span className="ml-auto text-[11px] text-slate-500">默认只展示摘要；详细条件、图表、补充资料和人工复核按需展开。</span>
+        <span className="ml-auto text-xs text-slate-500">默认只展示摘要；详细条件、图表、补充资料和人工复核按需展开。</span>
       </div>
     </div>
 
@@ -785,8 +785,8 @@ export function ComparisonReview({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">{condition.label}</h3>
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", statusPillStyles[condition.status])}>{comparisonLabels[condition.status]}</span>
-                <span className={cn("text-[11px] font-medium", reviewTextStyles[condition.review_status])}>{reviewLabels[condition.review_status]}</span>
+                <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", statusPillStyles[condition.status])}>{comparisonLabels[condition.status]}</span>
+                <span className={cn("text-xs font-medium", reviewTextStyles[condition.review_status])}>{reviewLabels[condition.review_status]}</span>
               </div>
             </div>
             {condition.scope && <p className="mt-2 rounded-lg bg-white px-2.5 py-2 text-xs leading-5 text-slate-600"><strong className="font-semibold text-slate-800">适用范围：</strong>{condition.scope}</p>}
@@ -794,10 +794,10 @@ export function ComparisonReview({
               {(["paper", "run"] as const).map((side) => {
                 const evidence = condition[side];
                 return <div key={side} className="min-w-0 rounded-xl border border-slate-200/80 bg-white p-3">
-                  <p className="text-[11px] font-semibold text-slate-500">{side === "paper" ? "论文报告" : "本次运行"}</p>
+                  <p className="text-xs font-semibold text-slate-500">{side === "paper" ? "论文报告" : "本次运行"}</p>
                   <p className="mt-1 break-words text-sm font-semibold text-slate-900">{evidence.value ?? "未找到"}</p>
                   <blockquote className="mt-2 break-words rounded-lg bg-slate-50 p-2.5 text-xs leading-5 text-slate-700">{evidence.excerpt ?? "未找到可核实的原文摘录。"}</blockquote>
-                  <p className="mt-1.5 text-[11px] leading-5 text-slate-500">来源：{documentName(side, evidence.document_id)}{evidence.chunk_id !== null ? ` · 片段 #${evidence.chunk_id}` : ""}{locationText(evidence) ? ` · ${locationText(evidence)}` : ""}</p>
+                  <p className="mt-1.5 text-xs leading-5 text-slate-500">来源：{documentName(side, evidence.document_id)}{evidence.chunk_id !== null ? ` · 片段 #${evidence.chunk_id}` : ""}{locationText(evidence) ? ` · ${locationText(evidence)}` : ""}</p>
                 </div>;
               })}
             </div>
@@ -854,15 +854,15 @@ export function ComparisonReview({
                     return <tr key={field.key} onClick={() => selectField(field.key)} className={cn("cursor-pointer transition-colors", isActive ? "bg-blue-50/85" : isMismatch ? "bg-amber-50/40 hover:bg-amber-50/65" : "hover:bg-slate-50/90")}>
                       <th scope="row" className={cn("px-4 py-3 text-left align-top font-medium", isActive ? "border-l-3 border-l-blue-600" : isMismatch ? "border-l-3 border-l-amber-500" : "border-l-3 border-l-transparent")}>
                         <button type="button" aria-pressed={isActive} onClick={(event) => { event.stopPropagation(); selectField(field.key); }} className="text-left text-xs font-semibold text-slate-900 hover:text-blue-700 sm:text-sm">{field.label}</button>
-                        <span className={cn("mt-1 block text-[11px] font-medium", reviewTextStyles[field.review_status])}>{reviewLabels[field.review_status]}</span>
+                        <span className={cn("mt-1 block text-xs font-medium", reviewTextStyles[field.review_status])}>{reviewLabels[field.review_status]}</span>
                       </th>
                       <td className="px-3 py-3 align-top">
                         <div className="space-y-1.5 text-xs leading-5">
-                          <div className="flex items-baseline gap-2"><span className="w-7 shrink-0 text-[11px] font-medium text-slate-500">论文</span><span className="min-w-0 flex-1 break-words text-slate-900">{field.paper.value ?? "—"}</span></div>
-                          <div className="flex items-baseline gap-2"><span className="w-7 shrink-0 text-[11px] font-medium text-slate-500">本地</span><span className={cn("min-w-0 flex-1 break-words", isMismatch ? "font-semibold text-amber-900" : "text-slate-900")}>{field.run.value ?? "—"}</span></div>
+                          <div className="flex items-baseline gap-2"><span className="w-7 shrink-0 text-xs font-medium text-slate-500">论文</span><span className="min-w-0 flex-1 break-words text-slate-900">{field.paper.value ?? "—"}</span></div>
+                          <div className="flex items-baseline gap-2"><span className="w-7 shrink-0 text-xs font-medium text-slate-500">本地</span><span className={cn("min-w-0 flex-1 break-words", isMismatch ? "font-semibold text-amber-900" : "text-slate-900")}>{field.run.value ?? "—"}</span></div>
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-right align-top"><span className={cn("inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium", statusPillStyles[field.status])}>{comparisonLabels[field.status]}</span></td>
+                      <td className="px-3 py-3 text-right align-top"><span className={cn("inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium", statusPillStyles[field.status])}>{comparisonLabels[field.status]}</span></td>
                     </tr>;
                   })}
                   {visibleFields.length === 0 && <tr><td colSpan={3} className="px-4 py-10 text-center text-sm text-slate-500">当前筛选下没有需要处理的内容。</td></tr>}
@@ -901,24 +901,24 @@ export function ComparisonReview({
                 return <div key={side} className="min-w-0 rounded-xl border border-slate-200/90 bg-slate-50/40 p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-slate-800">{side === "paper" ? "论文中的记录" : "本地实验的记录"}</p>
-                    {dirty && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">尚未保存</span>}
+                    {dirty && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">尚未保存</span>}
                   </div>
 
                   {editing ? <label className="mt-2 block text-xs font-medium text-slate-600">记录值
                     <input value={evidence.value ?? ""} onChange={(event) => onEdit(active.key, { [side]: { ...evidence, value: event.target.value || null } })} disabled={final || fieldSaving || editSaving} aria-label={`${active.label} · ${sideLabel(side)}记录值`} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-400 disabled:bg-slate-100/70" placeholder="资料不足或尚未找到" />
                   </label> : <div className="mt-2 rounded-xl border border-slate-200/80 bg-white px-3 py-2.5">
-                    <span className="block text-[11px] font-medium text-slate-500">记录值</span>
+                    <span className="block text-xs font-medium text-slate-500">记录值</span>
                     <span className="mt-0.5 block break-words text-sm font-semibold text-slate-900">{evidence.value ?? "未提取"}</span>
                   </div>}
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-slate-600">原文摘录</p>
-                    <span className="text-[11px] text-slate-500">来源：{documentName(side, evidence.document_id)}</span>
+                    <span className="text-xs text-slate-500">来源：{documentName(side, evidence.document_id)}</span>
                   </div>
                   <blockquote className={cn("mt-1.5 min-h-16 break-words rounded-xl p-3 text-xs leading-6", dirty ? "border border-blue-200 bg-blue-50/60 text-slate-900" : "border border-slate-200/70 bg-white text-slate-700")}>
                     {evidence.excerpt ?? (evidence.chunk_id !== null ? "已选择片段，尚未选取要引用的原文。" : "未找到可核实的原文摘录。")}
                   </blockquote>
-                  {(evidence.scope || locationText(evidence)) && <p className="mt-1.5 text-[11px] leading-5 text-slate-500">{[evidence.scope, locationText(evidence)].filter(Boolean).join(" · ")}</p>}
+                  {(evidence.scope || locationText(evidence)) && <p className="mt-1.5 text-xs leading-5 text-slate-500">{[evidence.scope, locationText(evidence)].filter(Boolean).join(" · ")}</p>}
                   {incomplete && <p role="alert" className="mt-2 rounded-xl bg-amber-50 p-2.5 text-xs leading-5 text-amber-800">已选择片段，请先选取要引用的原文，或清除引用。</p>}
 
                   <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -940,7 +940,7 @@ export function ComparisonReview({
                     {panel.contextError && <p role="alert" className="mt-2 rounded-lg bg-amber-50 p-2 text-xs leading-5 text-amber-800">无法打开原文：{panel.contextError}。已保存的历史摘录仍保留在记录中。</p>}
                     {panel.context && <>
                       <p className="mt-1.5 break-all text-xs leading-5 text-slate-600">{panel.context.filename}{panel.context.document_id ? ` · 资料 #${panel.context.document_id}` : ""}{panel.context.page_number ? ` · 第 ${panel.context.page_number} 页` : ""} · 第 {panel.context.ordinal + 1} 段</p>
-                      {locationText(panel.context) && <p className="mt-1 text-[11px] text-slate-500">{locationText(panel.context)}</p>}
+                      {locationText(panel.context) && <p className="mt-1 text-xs text-slate-500">{locationText(panel.context)}</p>}
                       <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200/70 bg-white p-3 text-xs leading-6 text-slate-800">{highlightExcerpt(panel.context.content, active?.[side].excerpt ?? null)}</pre>
                       {(panel.context.pending || panel.context.filename.toLowerCase().endsWith(".pdf")) && <p className="mt-2 text-xs leading-5 text-slate-500">{panel.context.pending ? "新引用将在保存时核查。" : panel.context.page_number ? "页码由摘录与 PDF 文本匹配得到。" : "这段摘录未能唯一匹配到 PDF 页码。"}</p>}
                     </>}
@@ -1061,7 +1061,7 @@ export function ComparisonReview({
                 {documentIds.map((id) => <div key={id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
                   <div className="min-w-0">
                     <p className="truncate text-xs font-medium text-slate-800">{documentName(side, id)}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-500">{id === primaryDocumentIds[side] ? "主文件" : "补充资料"} · 资料 #{id}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">{id === primaryDocumentIds[side] ? "主文件" : "补充资料"} · 资料 #{id}</p>
                   </div>
                   <button type="button" onClick={() => void previewMaterial(side, id)} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-blue-700 hover:border-blue-300">查看原文</button>
                 </div>)}

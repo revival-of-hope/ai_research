@@ -159,7 +159,7 @@ export function ComparisonSourceStep({
           {uploading ? <LoaderCircle className="size-3.5 animate-spin" /> : <UploadCloud className="size-3.5" />}
           {isPaper ? "上传附录/补充材料" : "上传运行补充文件"}
         </button>
-        <p className="mt-2 text-[11px] leading-5 text-slate-500">
+        <p className="mt-2 text-xs leading-5 text-slate-500">
           {isPaper ? "附录和补充材料会与主论文一起参与检索，并在来源中保留各自文件名。" : "配置、日志或 CSV 会与主运行记录一起参与检索，不会替代主记录。"}
         </p>
       </div>

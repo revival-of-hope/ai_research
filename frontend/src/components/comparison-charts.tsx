@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { api } from "@/lib/api";
+import { comparisonDocumentIds } from "@/lib/comparison";
 import type {
   ChartCrop,
   ChartCsvResult,
@@ -28,7 +29,9 @@ import type {
   ChartView,
   Comparison,
   ComparisonChart,
+  ComparisonSourceChunk,
 } from "@/lib/comparison";
+import type { SourceDocument } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -41,6 +44,7 @@ type Props = {
   error?: string;
   notice?: string;
   final: boolean;
+  documents?: SourceDocument[];
 };
 
 type Tab = "images" | "series";
@@ -92,6 +96,16 @@ function parseNumberCell(raw: string): number | null {
 
 function normalizedKey(value: string) {
   return value.normalize("NFKC").toLowerCase().replace(/\s*\/\s*/g, "/").replace(/\s*-\s*/g, "-").trim();
+}
+
+function chunkLocation(chunk: ComparisonSourceChunk) {
+  return [
+    chunk.page_number ? `第 ${chunk.page_number} 页` : "",
+    chunk.section || "",
+    chunk.table_label || "",
+    chunk.figure_label || "",
+    ...Object.values(chunk.location ?? {}).filter((value) => typeof value === "string" && value.trim()),
+  ].filter(Boolean).join(" · ");
 }
 
 function seriesRowsError(rows: ChartDataRow[]) {
@@ -282,7 +296,7 @@ function ChartPlot({
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <div className="rounded-xl bg-white p-3">
           <p className="font-semibold text-slate-800">论文原文</p>
-          <p className="mt-1 text-slate-500">片段 #{selectedPoint.paper_chunk_id ?? "—"}</p>
+          <p className="mt-1 text-slate-500">片段 #{selectedPoint.paper_chunk_id ?? "—"}{selectedPoint.paper_document_id ? ` · 资料 #${selectedPoint.paper_document_id}` : ""}</p>
           <p className="mt-1 break-words">{selectedPoint.paper_excerpt || "未保存论文摘录。"}</p>
         </div>
         <div className="rounded-xl bg-white p-3">
@@ -298,6 +312,7 @@ function ChartPlot({
 
 export function ComparisonCharts({
   comparison, chart, onChange, onSave, saving = false, dirty = false, error = "", notice = "", final,
+  documents = [],
 }: Props) {
   const currentChart = chart ?? emptyChart(comparison);
   const images: ChartImages = currentChart.images ?? {};
@@ -320,7 +335,7 @@ export function ComparisonCharts({
   const [paperErrorLocal, setPaperErrorLocal] = useState("");
   const [manualPaper, setManualPaper] = useState({ model: "", x: "", value: "", unit: "%", source: "" });
   const [sourcePicker, setSourcePicker] = useState<number>();
-  const [sourceChunks, setSourceChunks] = useState<Array<{ chunk_id: number; ordinal: number; content: string }>>([]);
+  const [sourceChunks, setSourceChunks] = useState<ComparisonSourceChunk[]>([]);
   const [sourceLoading, setSourceLoading] = useState(false);
   const [csvFilename, setCsvFilename] = useState("");
   const [csvColumns, setCsvColumns] = useState<string[]>([]);
@@ -332,6 +347,13 @@ export function ComparisonCharts({
   const [runUnit, setRunUnit] = useState(series.run.unit || "%");
   const [selectedPoint, setSelectedPoint] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
+  const paperDocumentIds = comparisonDocumentIds(comparison, "paper");
+  const selectedPaperDocumentId = paperImage.document_id ?? comparison.paper_document_id;
+  const paperDocuments = paperDocumentIds.map((id) => ({
+    id,
+    filename: documents.find((document) => document.id === id)?.filename
+      ?? (id === comparison.paper_document_id ? comparison.paper_name : `资料 #${id}`),
+  }));
 
   useEffect(() => {
     setTab(chart?.series ? "series" : "images");
@@ -383,7 +405,12 @@ export function ComparisonCharts({
   }
 
   const pageNumber = paperImage.page_number;
-  const paperPageUrl = pageNumber ? `/api/research/comparisons/${comparison.id}/chart/paper-page?page=${pageNumber}` : "";
+  const paperPageParams = new URLSearchParams();
+  if (pageNumber) paperPageParams.set("page", String(pageNumber));
+  if (selectedPaperDocumentId) paperPageParams.set("document_id", String(selectedPaperDocumentId));
+  const paperPageUrl = pageNumber
+    ? `/api/research/comparisons/${comparison.id}/chart/paper-page?${paperPageParams.toString()}`
+    : "";
   const runImageUrl = runImage.stored_name
     ? `/api/research/comparisons/${comparison.id}/chart/run-image?stored_name=${encodeURIComponent(runImage.stored_name)}`
     : "";
@@ -399,7 +426,7 @@ export function ComparisonCharts({
       return;
     }
     setPaperError("");
-    patchImages("paper", { page_number: parsed });
+    patchImages("paper", { document_id: selectedPaperDocumentId, page_number: parsed });
   }
 
   function eventPoint(event: ReactPointerEvent<HTMLDivElement>) {
@@ -462,7 +489,7 @@ export function ComparisonCharts({
     setPaperErrorLocal("");
     try {
       const result = await api<ChartPaperRows>(
-        `/research/comparisons/${comparison.id}/chart/paper-rows`,
+        `/research/comparisons/${comparison.id}/chart/paper-rows?document_id=${selectedPaperDocumentId}`,
         { method: "POST" },
       );
       setAutoRows(result.rows);
@@ -529,8 +556,8 @@ export function ComparisonCharts({
     setSourcePicker(index);
     setSourceLoading(true);
     try {
-      setSourceChunks(await api<Array<{ chunk_id: number; ordinal: number; content: string }>>(
-        `/research/comparisons/${comparison.id}/source-chunks/paper`,
+      setSourceChunks(await api<ComparisonSourceChunk[]>(
+        `/research/comparisons/${comparison.id}/source-chunks/paper?document_id=${selectedPaperDocumentId}`,
       ));
     } catch (reason) {
       setPaperErrorLocal(reason instanceof Error ? reason.message : "读取论文片段失败");
@@ -539,8 +566,12 @@ export function ComparisonCharts({
     }
   }
 
-  function useSourceChunk(index: number, chunk: { chunk_id: number; content: string }) {
-    updatePaperRow(index, { chunk_id: chunk.chunk_id, source_excerpt: chunk.content.slice(0, 500) });
+  function useSourceChunk(index: number, chunk: ComparisonSourceChunk) {
+    updatePaperRow(index, {
+      document_id: chunk.document_id ?? selectedPaperDocumentId,
+      chunk_id: chunk.chunk_id,
+      source_excerpt: chunk.content.slice(0, 500),
+    });
     setSourcePicker(undefined);
   }
 
@@ -668,8 +699,18 @@ export function ComparisonCharts({
       <div className="rounded-2xl border border-slate-200/90 bg-slate-50/40 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-sm font-semibold text-slate-900">论文原图</h4>
-          <span className="text-xs text-slate-500">{comparison.paper_name}</span>
+          <span className="text-xs text-slate-500">{paperDocuments.find((item) => item.id === selectedPaperDocumentId)?.filename ?? comparison.paper_name}</span>
         </div>
+        <label className="mt-3 block text-xs font-medium text-slate-600">来源文件
+          <select value={selectedPaperDocumentId} disabled={final} onChange={(event) => {
+            const documentId = Number(event.target.value);
+            patchImages("paper", { document_id: documentId, crop: null });
+            setPaperNatural(undefined);
+            setPaperError("");
+          }} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 disabled:bg-slate-100">
+            {paperDocuments.map((document) => <option key={document.id} value={document.id}>{document.filename}</option>)}
+          </select>
+        </label>
         <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_110px]">
           <label className="text-xs font-medium text-slate-600">图号
             <input value={paperImage.figure_label ?? ""} disabled={final} onChange={(event) => patchImages("paper", { figure_label: event.target.value })} placeholder="例如 Figure 1(b)" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 disabled:bg-slate-100" />
@@ -696,7 +737,7 @@ export function ComparisonCharts({
           >
             <img
               src={paperPageUrl}
-              alt={`${comparison.paper_name} 第 ${pageNumber} 页`}
+              alt={`${paperDocuments.find((item) => item.id === selectedPaperDocumentId)?.filename ?? comparison.paper_name} 第 ${pageNumber} 页`}
               draggable={false}
               onLoad={(event) => {
                 setPaperError("");
@@ -842,7 +883,7 @@ export function ComparisonCharts({
                 </div>
                 <textarea value={row.source_excerpt ?? ""} disabled={final} onChange={(event) => updatePaperRow(index, { source_excerpt: event.target.value || null })} rows={2} placeholder="论文原文摘录" className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs" />
                 {sourcePicker === index && <div className="mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-blue-100 bg-blue-50/40 p-2">
-                  {sourceLoading ? <p className="text-xs text-slate-500">正在读取论文片段…</p> : sourceChunks.slice(0, 12).map((chunk) => <button type="button" key={chunk.chunk_id} onClick={() => useSourceChunk(index, chunk)} className="block w-full rounded-lg bg-white p-2 text-left text-[11px] text-slate-700 hover:border-blue-300 border border-transparent"><strong className="block text-slate-500">片段 #{chunk.chunk_id} · 第 {chunk.ordinal + 1} 段</strong><span className="mt-1 block max-h-16 overflow-hidden whitespace-pre-wrap">{chunk.content.slice(0, 180)}…</span></button>)}
+                  {sourceLoading ? <p className="text-xs text-slate-500">正在读取论文片段…</p> : sourceChunks.slice(0, 12).map((chunk) => <button type="button" key={chunk.chunk_id} onClick={() => useSourceChunk(index, chunk)} className="block w-full rounded-lg bg-white p-2 text-left text-[11px] text-slate-700 hover:border-blue-300 border border-transparent"><strong className="block text-slate-500">片段 #{chunk.chunk_id} · 第 {chunk.ordinal + 1} 段{chunkLocation(chunk) ? ` · ${chunkLocation(chunk)}` : ""}</strong><span className="mt-1 block max-h-16 overflow-hidden whitespace-pre-wrap">{chunk.content.slice(0, 180)}…</span></button>)}
                 </div>}
               </div>)}
             </div>

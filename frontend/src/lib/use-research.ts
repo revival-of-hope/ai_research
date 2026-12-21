@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { runResearchStream } from "@/lib/research-stream";
 import { restoreResearchHistory } from "@/lib/research-history";
+import type { ComparisonListItem } from "@/lib/comparison";
 import type { Conversation, Message, Provider, ResearchMode, ResearchRun, SourceDocument } from "@/lib/types";
 
 export function useResearch(userId?: number) {
@@ -13,6 +14,8 @@ export function useResearch(userId?: number) {
   const [conversationId, setConversationId] = useState<number>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [selectedDocs, setSelectedDocs] = useState<number[]>([]);
+  const [comparisons, setComparisons] = useState<ComparisonListItem[]>([]);
+  const [selectedComparisons, setSelectedComparisons] = useState<number[]>([]);
   const [webSearch, setWebSearch] = useState(true);
   const [mode, setMode] = useState<ResearchMode>("deep");
   const [maxAgents, setMaxAgents] = useState(3);
@@ -49,19 +52,25 @@ export function useResearch(userId?: number) {
     setConversations(await api<Conversation[]>("/research/conversations"));
   }, []);
 
+  const loadComparisons = useCallback(async () => {
+    const saved = await api<ComparisonListItem[]>("/research/comparisons");
+    setComparisons(saved);
+    setSelectedComparisons((current) => current.filter((id) => saved.some((item) => item.id === id)));
+  }, []);
+
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
     setError("");
-    const results = await Promise.allSettled([loadConversations(), loadDocuments(), loadProviders()]);
+    const results = await Promise.allSettled([loadConversations(), loadDocuments(), loadProviders(), loadComparisons()]);
     const failed = results.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") setError(failed.reason instanceof Error ? failed.reason.message : "工作区未能完整加载，请重试。");
     setLoading(false);
-  }, [loadConversations, loadDocuments, loadProviders]);
+  }, [loadConversations, loadDocuments, loadProviders, loadComparisons]);
 
   useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
   useEffect(() => () => { controller.current?.abort(); historyVersion.current += 1; }, []);
 
-  async function openConversation(id: number) {
+  async function openConversation(id: number, attachments?: { documents?: number[]; comparisons?: number[]; mode?: ResearchMode }) {
     if (controller.current) return;
     const version = ++historyVersion.current;
     setHistoryLoading(true);
@@ -76,7 +85,13 @@ export function useResearch(userId?: number) {
       const restored = restoreResearchHistory(history, runs);
       setMessages(restored);
       const lastMode = [...restored].reverse().find((message) => message.mode)?.mode;
-      if (lastMode) setMode(lastMode);
+      const lastRun = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+      const restoredDocs = [...new Set([...(lastRun?.document_ids ?? []), ...(attachments?.documents ?? [])])];
+      const restoredComparisons = [...new Set([...(lastRun?.comparison_ids ?? []), ...(attachments?.comparisons ?? [])])];
+      setSelectedDocs(restoredDocs.filter((value) => documents.some((doc) => doc.id === value && doc.status === "ready")));
+      setSelectedComparisons(restoredComparisons.filter((value) => comparisons.some((item) => item.id === value)));
+      const restoredMode = attachments?.mode ?? lastMode;
+      if (restoredMode) setMode(restoredMode);
       setQuestion("");
       setLastQuestion([...history].reverse().find((message) => message.role === "user")?.content || "");
     } catch (reason) {
@@ -92,6 +107,8 @@ export function useResearch(userId?: number) {
     setHistoryLoading(false);
     setConversationId(undefined);
     setMessages([]);
+    setSelectedComparisons([]);
+    setSelectedDocs([]);
     setError("");
     setQuestion("");
     setLastQuestion("");
@@ -141,6 +158,7 @@ export function useResearch(userId?: number) {
         provider_id: selectedProviderId,
         conversation_id: conversationId ?? null,
         document_ids: selectedDocs,
+        comparison_ids: selectedComparisons,
         web_search: webSearch,
         mode,
         ...(mode === "deep" ? { max_agents: maxAgents, max_depth: maxDepth } : {}),
@@ -152,9 +170,9 @@ export function useResearch(userId?: number) {
         onDelta: (delta) => updateAssistant((current) => ({ ...current, content: current.content + delta })),
         onEvent: (event) => updateAssistant((current) => {
           const sources = [...(current.sources ?? [])];
-          if (event.type === "search" && Array.isArray(event.data.results)) {
+          if (["search", "tool"].includes(event.type) && Array.isArray(event.data.results)) {
             for (const source of event.data.results as NonNullable<Message["sources"]>) {
-              if (!sources.some((item) => item.label === source.label)) sources.push(source);
+              if (typeof source.label === "string" && typeof source.title === "string" && !sources.some((item) => item.label === source.label)) sources.push(source);
             }
           }
           return { ...current, sources, events: [...(current.events ?? []), event] };
@@ -162,7 +180,7 @@ export function useResearch(userId?: number) {
         onDone: (completion) => {
           finalReceived = true;
           setConversationId(completion.conversation_id);
-          updateAssistant((current) => ({ ...current, mode: completion.mode ?? current.mode, total_tokens: completion.usage.total_tokens, usage: completion.usage, sources: completion.sources, run_id: completion.run_id, status: completion.saved ? "completed" : "failed" }));
+          updateAssistant((current) => ({ ...current, mode: completion.mode ?? current.mode, total_tokens: completion.usage.total_tokens, usage: completion.usage, sources: completion.sources, run_id: completion.run_id, comparison_versions: completion.comparison_versions, status: completion.saved ? "completed" : "failed" }));
           if (!completion.saved) setError("回答已生成，但保存失败。请先复制或导出内容，再重新加载对话。");
         },
       }, abort.signal);
@@ -189,15 +207,17 @@ export function useResearch(userId?: number) {
 
   return {
     documents, providers, selectedProviderId, conversations, conversationId, messages,
-    selectedDocs, webSearch, mode, maxAgents, maxDepth, question,
+    selectedDocs, comparisons, selectedComparisons, webSearch, mode, maxAgents, maxDepth, question,
     busy, loading, historyLoading, error, lastQuestion,
     setQuestion, setMode, setWebSearch, setMaxAgents, setMaxDepth,
     selectDocuments: (ids: number[]) => setSelectedDocs([...new Set(ids)].filter((id) => documents.some((doc) => doc.id === id && doc.status === "ready"))),
+    selectComparisons: (ids: number[]) => setSelectedComparisons([...new Set(ids)].filter((id) => comparisons.some((item) => item.id === id))),
+    toggleComparison: (id: number) => setSelectedComparisons((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]),
     toggleDocument: (id: number) => {
       if (selectedDocs.includes(id)) setSelectedDocs((current) => current.filter((item) => item !== id));
       else setSelectedDocs((current) => [...current, id]);
     },
     selectProvider, submit, stop, newConversation, openConversation, renameConversation, deleteConversation,
-    loadWorkspace, loadDocuments, loadProviders,
+    loadWorkspace, loadDocuments, loadProviders, loadComparisons,
   };
 }

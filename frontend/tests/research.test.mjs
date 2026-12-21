@@ -242,6 +242,31 @@ test("research protocol delivers public activity and report sources without priv
   assert.equal(JSON.stringify(received).includes("PRIVATE_MODEL_REASONING"), false);
 });
 
+test("both dialogue modes deliver comparison tools, proposals and the attached record revision", async (context) => {
+  const original = globalThis.fetch;
+  context.after(() => { globalThis.fetch = original; });
+  for (const mode of ["quick", "deep"]) {
+    const payload = { mode, question: "Check appendix", provider_id: 1, conversation_id: null, document_ids: [], comparison_ids: [40, 41], web_search: false };
+    const versions = { "40": 2, "41": 1 };
+    globalThis.fetch = async (_url, options) => {
+      assert.deepEqual(JSON.parse(options.body), payload);
+      return new Response([
+        ["meta", { conversation_id: 9, mode }],
+        ["tool", { call_id: "read-1", name: "read_evidence", status: "completed" }],
+        ["proposal", { proposal_id: "draft-1", comparison_id: 40, revision: 2 }],
+        ["done", { conversation_id: 9, mode, saved: true, comparison_versions: versions }],
+      ].map(([type, data]) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`).join(""));
+    };
+    const events = [];
+    let done;
+    await runResearchStream(payload, { onMeta() {}, onDelta() {}, onEvent: (event) => events.push(event), onDone: (result) => { done = result; } }, new AbortController().signal);
+    assert.deepEqual(events.map((event) => event.type), ["tool", "proposal"]);
+    assert.deepEqual(done.comparison_versions, versions);
+    const restored = restoreResearchHistory([{ role: "assistant", content: "Saved", run_id: "saved" }], [{ id: "saved", mode, status: "completed", comparison_versions: versions }]);
+    assert.deepEqual(restored[0].comparison_versions, versions);
+  }
+});
+
 test("research never treats an incomplete stream as a saved result", async (context) => {
   const original = globalThis.fetch;
   context.after(() => { globalThis.fetch = original; });

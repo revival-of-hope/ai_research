@@ -1,221 +1,37 @@
-export type ComparisonFieldKey =
-  | "dataset" | "version" | "split" | "model" | "training" | "preprocessing"
-  | "seed" | "metric" | "unit" | "value";
+import type { Comparison } from "@/lib/comparison-types";
 
-export type ComparisonStatus = "pending" | "confirmed";
-export type FieldStatus = "aligned" | "mismatch" | "questionable" | "unknown";
-export type ReviewStatus = "pending" | "confirmed" | "unresolved";
+export * from "@/lib/comparison-types";
 
-export type ComparisonTarget = {
-  model?: string | null;
-  table?: string | null;
-  qualifier?: string | null;
-};
+export function comparisonRevision(comparison: Pick<Comparison, "revision"> | null | undefined): number {
+  return Number.isInteger(comparison?.revision) && (comparison?.revision ?? 0) >= 0 ? comparison!.revision : 0;
+}
 
-export type ComparabilityStatus = "conflict" | "insufficient" | "questionable" | "comparable";
-export type ComparabilityReasonKind = "conflict" | "missing" | "uncertain";
+export function comparisonExtraDocumentIds(
+  comparison: Pick<Comparison, "paper_document_id" | "run_document_id" | "paper_document_ids" | "run_document_ids">,
+  side: "paper" | "run",
+): number[] {
+  const primary = side === "paper" ? comparison.paper_document_id : comparison.run_document_id;
+  const values = side === "paper" ? comparison.paper_document_ids : comparison.run_document_ids;
+  return [...new Set((values ?? []).filter((id) => Number.isSafeInteger(id) && id > 0 && id !== primary))];
+}
 
-export type ComparabilityReason = {
-  field: string;
-  kind: ComparabilityReasonKind;
-  message: string;
-};
+export function comparisonDocumentIds(
+  comparison: Pick<Comparison, "paper_document_id" | "run_document_id" | "paper_document_ids" | "run_document_ids">,
+  side: "paper" | "run",
+): number[] {
+  const primary = side === "paper" ? comparison.paper_document_id : comparison.run_document_id;
+  return [primary, ...comparisonExtraDocumentIds(comparison, side)]
+    .filter((id) => Number.isSafeInteger(id) && id > 0);
+}
 
-export type ComparisonComparability = {
-  status: ComparabilityStatus;
-  reasons: ComparabilityReason[];
-  numeric?: {
-    paper_value?: string | null;
-    run_value?: string | null;
-    unit?: string | null;
-    metric_direction?: "higher_is_better" | "lower_is_better" | "unknown";
-    delta?: string | null;
-    delta_unit?: string | null;
-    mode?: "direct" | "reference" | "none";
-    note?: string;
-  } | null;
-};
-
-export type ComparisonEvidence = {
-  value: string | null;
-  excerpt: string | null;
-  chunk_id: number | null;
-};
-
-export type ComparisonSourceChunk = {
-  chunk_id: number;
-  ordinal: number;
-  content: string;
-};
-
-export type ComparisonEvidenceContext = {
-  filename: string;
-  chunk_id: number;
-  ordinal: number;
-  content: string;
-  page_number: number | null;
-};
-
-export type ComparisonField = {
-  key: ComparisonFieldKey;
-  label: string;
-  paper: ComparisonEvidence;
-  run: ComparisonEvidence;
-  status: FieldStatus;
-  review_status: ReviewStatus;
-  note: string;
-};
-
-export type Comparison = {
-  id: number;
-  conversation_id: number;
-  metric: string;
-  paper_document_id: number;
-  run_document_id: number;
-  paper_name: string;
-  run_name: string;
-  provider_id: number | null;
-  status: ComparisonStatus;
-  target?: ComparisonTarget | null;
-  comparability?: ComparisonComparability | null;
-  chart?: ComparisonChart | null;
-  fields: ComparisonField[];
-  created_at: string;
-};
-
-export type ChartCrop = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
-
-export type ChartPaperImage = {
-  document_id?: number | null;
-  page_number?: number | null;
-  figure_label?: string;
-  crop?: ChartCrop | null;
-  note?: string;
-};
-
-export type ChartRunImage = {
-  filename?: string;
-  stored_name?: string;
-  note?: string;
-};
-
-export type ChartImages = {
-  paper?: ChartPaperImage | null;
-  run?: ChartRunImage | null;
-};
-
-export type ChartDataRow = {
-  model: string;
-  x?: number | null;
-  value?: number | null;
-  raw_value?: string;
-  unit?: string;
-  source_excerpt?: string | null;
-  chunk_id?: number | null;
-  source_type?: "auto" | "manual";
-  raw_row?: Record<string, string> | null;
-  source_line?: number | null;
-};
-
-export type ChartSeriesSide = {
-  metric: string;
-  unit: string;
-  x_axis: "model" | "macs_g";
-  x_source: string;
-  rows: ChartDataRow[];
-};
-
-export type ChartSeries = {
-  paper: ChartSeriesSide;
-  run: ChartSeriesSide;
-  axis_mode: "model" | "macs_g";
-  axis_confirmed: boolean;
-  unit_confirmed: boolean;
-  borrow_paper_macs: boolean;
-  notes: string;
-};
-
-export type ChartPoint = {
-  model: string;
-  paper_value?: number | null;
-  run_value?: number | null;
-  paper_raw?: string;
-  run_raw?: string;
-  delta?: number | null;
-  delta_text?: string;
-  paper_x?: number | null;
-  run_x?: number | null;
-  run_x_source?: string;
-  missing_run?: boolean;
-  paper_excerpt?: string | null;
-  paper_chunk_id?: number | null;
-  run_raw_row?: Record<string, string> | null;
-  run_source_line?: number | null;
-};
-
-export type ChartView = {
-  points: ChartPoint[];
-  overlay_allowed: boolean;
-  block_reason: string;
-  delta_mode: "direct" | "reference" | "none";
-  unit: string;
-  metric: string;
-  x_axis: "model" | "macs_g";
-  rounding_note: string;
-  unmatched_run: string[];
-};
-
-export type ComparisonChart = {
-  images?: ChartImages | null;
-  series?: ChartSeries | null;
-  view?: ChartView | null;
-};
-
-export type ChartRunImageUpload = {
-  filename: string;
-  stored_name: string;
-};
-
-export type ChartCsvRow = {
-  line: number;
-  values: Record<string, string>;
-};
-
-export type ChartCsvResult = {
-  filename: string;
-  columns: string[];
-  rows: ChartCsvRow[];
-};
-
-export type ChartPaperRow = {
-  model: string;
-  x?: number | null;
-  value?: number | null;
-  raw_value: string;
-  unit: string;
-  source_excerpt: string;
-  chunk_id?: number | null;
-  source_type: "auto" | "manual";
-};
-
-export type ChartPaperRows = {
-  rows: ChartPaperRow[];
-  warning: string;
-};
-
-export type ComparisonCreatePayload = {
-  paper_document_id: number;
-  run_document_id: number;
-  provider_id: number;
-  metric: string;
-  target?: ComparisonTarget;
-};
-
-export type ComparisonListItem = Pick<
-  Comparison, "id" | "conversation_id" | "metric" | "target" | "paper_name" | "run_name" | "status" | "created_at"
->;
+export function comparisonResearchHref(ids: number | number[], conversationId?: number | null): string {
+  const params = new URLSearchParams();
+  if (Number.isSafeInteger(conversationId) && (conversationId ?? 0) > 0) {
+    params.set("conversation", String(conversationId));
+  }
+  for (const id of (Array.isArray(ids) ? ids : [ids])) {
+    if (Number.isSafeInteger(id) && id > 0) params.append("comparison", String(id));
+  }
+  const query = params.toString();
+  return query ? `/research?${query}` : "/research";
+}

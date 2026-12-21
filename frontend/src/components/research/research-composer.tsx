@@ -1,6 +1,7 @@
-import { ArrowUp, Check, ChevronDown, FileText, Globe2, Plus, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChartNoAxesCombined, FileText, Globe2, Plus, Square, X } from "lucide-react";
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
+import type { ComparisonListItem } from "@/lib/comparison";
 import type { Provider, ResearchMode, SourceDocument } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -10,6 +11,9 @@ type Props = {
   providers: Provider[];
   selectedProviderId?: number;
   selectedDocs: number[];
+  comparisons?: ComparisonListItem[];
+  selectedComparisons?: number[];
+  onToggleComparison?: (id: number) => void;
   webSearch: boolean;
   mode: ResearchMode;
   busy: boolean;
@@ -34,6 +38,10 @@ export function ResearchComposer(props: Props) {
     ? available.filter((doc) => doc.filename.toLocaleLowerCase().includes(docQuery.trim().toLocaleLowerCase()))
     : available;
   const locked = props.busy || props.disabled;
+  const selectedComparisons = props.selectedComparisons ?? [];
+  const comparisons = props.comparisons ?? [];
+  const attachmentCount = props.selectedDocs.length + selectedComparisons.length;
+  const comparisonLabel = (item: ComparisonListItem) => `${item.target?.model || item.metric} · ${item.run_name} · #${item.id}`;
 
   function submit(event: FormEvent) { event.preventDefault(); props.onSubmit(); }
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -49,13 +57,14 @@ export function ResearchComposer(props: Props) {
         <label htmlFor="research-question" className="sr-only">{props.mode === "deep" ? "研究问题" : "问答问题"}</label>
         <textarea ref={textarea} id="research-question" value={props.value} disabled={locked} onChange={(event) => props.onChange(event.target.value)} onKeyDown={keyDown} rows={props.spacious ? 4 : 2} placeholder={props.mode === "deep" ? "输入研究主题或问题…" : "输入问题…"} className="max-h-[min(28dvh,240px)] w-full resize-y border-0 bg-transparent px-1 text-[15px] leading-7 text-slate-900 outline-none placeholder:text-slate-400 disabled:opacity-60 sm:text-base" />
 
-        {props.selectedDocs.length > 0 && <div className="mb-3 flex flex-wrap gap-1.5">
+        {attachmentCount > 0 && <div className="mb-3 flex flex-wrap gap-1.5">
           {available.filter((doc) => props.selectedDocs.includes(doc.id)).map((doc) => <button key={doc.id} type="button" disabled={locked} onClick={() => props.onToggleDocument(doc.id)} title="移除资料" className="inline-flex max-w-52 items-center gap-1.5 rounded-lg border border-blue-200/80 bg-blue-50/90 px-2.5 py-1 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-100"><FileText className="size-3.5 shrink-0" /><span className="truncate">{doc.filename}</span><X className="size-3 shrink-0 opacity-70" /></button>)}
+          {comparisons.filter((item) => selectedComparisons.includes(item.id)).map((item) => <span key={item.id} className="inline-flex max-w-72 items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800"><ChartNoAxesCombined className="size-3.5 shrink-0"/><a className="truncate hover:underline" href={`/research/comparisons?comparison=${item.id}`} title={comparisonLabel(item)}>{comparisonLabel(item)}</a><button type="button" disabled={locked} aria-label={`移除核验 #${item.id}`} onClick={() => props.onToggleComparison?.(item.id)}><X className="size-3"/></button></span>)}
         </div>}
 
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
           <button type="button" disabled={locked} aria-pressed={props.webSearch} title="使用所选模型提供方的官方联网搜索" onClick={props.onToggleWeb} className={cn("control-chip", props.webSearch ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600")}><Globe2 className="size-4" />联网搜索{props.webSearch && <Check className="size-3" />}</button>
-          <button type="button" disabled={locked} aria-expanded={showDocuments} onClick={() => setShowDocuments((value) => !value)} className={cn("control-chip", props.selectedDocs.length ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600")}><FileText className="size-4" />资料{props.selectedDocs.length ? <span className="tabular-nums">· {props.selectedDocs.length}</span> : ""}<ChevronDown className={cn("size-3 transition-transform duration-150", showDocuments && "rotate-180")} /></button>
+          <button type="button" disabled={locked} aria-expanded={showDocuments} onClick={() => setShowDocuments((value) => !value)} className={cn("control-chip", attachmentCount ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600")}><FileText className="size-4" />资料与核验{attachmentCount ? <span className="tabular-nums">· {attachmentCount}</span> : ""}<ChevronDown className={cn("size-3 transition-transform duration-150", showDocuments && "rotate-180")} /></button>
           <div className="ml-auto flex min-w-[200px] flex-1 items-center justify-end gap-2">
             {props.providers.length ? <select disabled={locked} aria-label="选择模型预设" value={props.selectedProviderId ?? ""} onChange={(event) => props.onSelectProvider(Number(event.target.value))} className="h-9 min-w-0 max-w-full truncate rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 text-xs font-medium text-slate-700 outline-none transition-colors hover:border-slate-300 focus:border-blue-400 focus:bg-white sm:max-w-[360px]">
               <option value="" disabled>选择模型预设</option>
@@ -77,6 +86,7 @@ export function ResearchComposer(props: Props) {
             {available.length > 0 && !filteredDocs.length && <p className="py-2 text-xs text-slate-500">没有匹配的资料。</p>}
           </div>
           <button type="button" onClick={props.onOpenSources} className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 hover:underline"><Plus className="size-3.5" />上传和管理资料</button>
+          <div className="mt-3 border-t border-slate-200 pt-3"><p className="mb-1.5 text-xs font-semibold text-slate-700">实验核验</p><div className="max-h-40 space-y-1 overflow-y-auto">{comparisons.map((item) => <label key={item.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs text-slate-700 hover:bg-white"><input type="checkbox" disabled={locked} checked={selectedComparisons.includes(item.id)} onChange={() => props.onToggleComparison?.(item.id)} className="size-4 accent-teal-600"/><span className="min-w-0 flex-1"><span className="block truncate font-medium">{comparisonLabel(item)}</span><span className="block truncate text-slate-500">{item.paper_name} · {item.target?.qualifier || item.metric} · {item.status === "confirmed" ? "已归档" : "待复核"}</span></span></label>)}{!comparisons.length && <p className="py-2 text-xs text-slate-500">暂无实验核验记录。</p>}</div></div>
         </div>}
       </div>
     </form>

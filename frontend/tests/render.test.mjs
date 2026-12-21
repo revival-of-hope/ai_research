@@ -56,9 +56,8 @@ test("sidebar research controls keep expanded deep settings and hide them in qui
   assert.match(deep, /<option value="2" selected="">2 层/);
   assert.doesNotMatch(deep, /模型推理|推理强度/);
   const quick = renderToStaticMarkup(createElement(ResearchControls, { ...controls, mode: "quick" }));
-  assert.match(quick, /由所选模型直接回答/);
-  assert.match(quick, /联网搜索/);
-  assert.match(quick, /资料/);
+  assert.match(quick, /快速问答/);
+  assert.match(quick, /单模型直接回答/);
   assert.doesNotMatch(quick, /深度研究设置|最大智能体数|子智能体最大派生层级|模型推理|推理强度/);
   for (const mode of ["deep", "quick"]) {
     const input = renderToStaticMarkup(createElement(ResearchComposer, { ...composer, mode }));
@@ -105,7 +104,7 @@ test("both workspaces use matching research and comparison navigation actions", 
       createElement(WorkspaceNavigation, { isAdmin: true })));
     assert.equal((html.match(/aria-label="工作区功能导航"/g) || []).length, 1);
     assert.equal((html.match(/aria-label="工作区常用功能"/g) || []).length, 1);
-    assert.match(html, /href="\/research"[^>]*>.*?新建研究/);
+    assert.match(html, /href="\/research"[^>]*>.*?研究对话/);
     assert.match(html, /href="\/research\/comparisons"[^>]*>.*?实验核验/);
     for (const [path, label] of [
       ["/sources", "资料库"],
@@ -144,6 +143,10 @@ test("research sidebar keeps mode controls and history within common navigation"
   assert.match(html, /最近研究/);
   assert.match(html, /搜索历史记录/);
   assert.match(html, /账户菜单/);
+  const primaryNav = html.indexOf('aria-label="工作区功能导航"');
+  const modeControls = html.indexOf("回答模式");
+  const commonNav = html.indexOf('aria-label="工作区常用功能"');
+  assert.ok(primaryNav < modeControls && modeControls < commonNav);
 });
 
 test("quick replies never render research cards even with historical research events", () => {

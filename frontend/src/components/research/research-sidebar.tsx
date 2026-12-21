@@ -2,7 +2,7 @@ import { useRef } from "react";
 
 import { ResearchControls, type ResearchControlsProps } from "@/components/research/research-controls";
 import { WorkspaceAccount } from "@/components/shell/workspace-account";
-import { WorkspaceNavigation } from "@/components/shell/workspace-navigation";
+import { WorkspacePrimaryNavigation, WorkspaceUtilityNavigation } from "@/components/shell/workspace-navigation";
 import type { SettingsSection } from "@/components/settings/settings-dialog";
 import type { Conversation } from "@/lib/types";
 import { useDialogFocus } from "@/lib/use-dialog-focus";
@@ -30,17 +30,17 @@ function SidebarBody(props: Props & { mobile?: boolean }) {
   function openSettings(section: SettingsSection) { closeMobile(); props.onOpenSettings(section); }
 
   return <>
-    <WorkspaceNavigation
-      isAdmin={props.isAdmin}
+    <WorkspacePrimaryNavigation
       mobile={props.mobile}
       onCloseMobile={props.onCloseMobile}
       onNewResearch={props.onNew}
       disabled={props.busy}
+      researchAction={<ResearchControls mode={props.mode} maxAgents={props.maxAgents} maxDepth={props.maxDepth} disabled={props.disabled} onModeChange={props.onModeChange} onMaxAgentsChange={props.onMaxAgentsChange} onMaxDepthChange={props.onMaxDepthChange} onNewResearch={props.onNew} mobile={props.mobile} onCloseMobile={props.onCloseMobile} />}
     />
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-    <ResearchControls mode={props.mode} maxAgents={props.maxAgents} maxDepth={props.maxDepth} disabled={props.disabled} onModeChange={props.onModeChange} onMaxAgentsChange={props.onMaxAgentsChange} onMaxDepthChange={props.onMaxDepthChange} />
-    <WorkspaceHistory conversations={props.conversations} activeId={props.activeId} busy={props.busy} loading={props.loading}
-      onOpen={(id) => { props.onOpen(id); closeMobile(); }} onRename={props.onRename} onDelete={props.onDelete} />
+      <WorkspaceUtilityNavigation isAdmin={props.isAdmin} mobile={props.mobile} onCloseMobile={props.onCloseMobile} />
+      <WorkspaceHistory conversations={props.conversations} activeId={props.activeId} busy={props.busy} loading={props.loading}
+        onOpen={(id) => { props.onOpen(id); closeMobile(); }} onRename={props.onRename} onDelete={props.onDelete} />
     </div>
     <WorkspaceAccount
       email={props.email}

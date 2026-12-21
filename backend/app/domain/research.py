@@ -25,20 +25,29 @@ class BudgetExceeded(ResearchError):
     pass
 
 
+class ProposalNotFound(ResearchError):
+    pass
+
+
+class ProposalConflict(ResearchError):
+    pass
+
+
 @dataclass(frozen=True)
 class ResearchCommand:
     question: str
     provider_id: int | None = None
     conversation_id: int | None = None
     document_ids: tuple[int, ...] = ()
+    comparison_ids: tuple[int, ...] = ()
     web_search: bool = False
     mode: Literal["quick", "deep"] = "deep"
     max_agents: int = 3
     max_depth: int = 1
 
     def __post_init__(self) -> None:
-        if not 2 <= len(self.question.strip()) <= 20_000:
-            raise ValueError("问题需包含 2 至 20000 个字符")
+        if not self.question.strip():
+            raise ValueError("问题不能为空")
         if self.mode not in {"quick", "deep"}:
             raise ValueError("未知研究模式")
         if not 1 <= self.max_agents <= 6 or not 0 <= self.max_depth <= 2:
@@ -52,8 +61,8 @@ class ResearchLimits:
     max_agents: int
     max_depth: int
     concurrency: int
-    timeout_seconds: int
-    request_timeout_seconds: int = 90
+    timeout_seconds: float | None
+    request_timeout_seconds: float | None = None
 
     @classmethod
     def for_command(cls, command: ResearchCommand) -> "ResearchLimits":
@@ -63,7 +72,7 @@ class ResearchLimits:
             max_agents=agents,
             max_depth=0 if quick else command.max_depth,
             concurrency=max(1, min(3, agents)),
-            timeout_seconds=180 if quick else 600,
+            timeout_seconds=1000,
         )
 
 
@@ -134,6 +143,10 @@ class PreparedResearch:
     provider: ProviderConfig
     history: tuple[HistoryMessage, ...]
     local_chunks: tuple[dict[str, Any], ...]
+    documents: tuple[dict[str, Any], ...] = ()
+    comparisons: tuple[dict[str, Any], ...] = ()
+    comparison_documents: tuple[dict[str, Any], ...] = ()
+    comparison_versions: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -148,6 +161,7 @@ class ResearchResult:
     sources: list[dict[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, int] = field(default_factory=dict)
+    proposals: list[dict[str, Any]] = field(default_factory=list)
 
 
 RunStatus = Literal["running", "completed", "failed", "cancelled"]

@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     upload_dir: Path = Path("/data/uploads")
     max_upload_mb: int = 25
     allow_private_api_endpoints: bool = False
+    model_request_timeout_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    research_timeout_seconds: float = Field(default=1000, ge=0, allow_inf_nan=False)
+    research_concurrency: int = Field(default=3, ge=1)
 
     @model_validator(mode="after")
     def resolve_local_secrets(self) -> "Settings":

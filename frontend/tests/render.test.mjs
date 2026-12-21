@@ -56,17 +56,38 @@ test("sidebar research controls keep expanded deep settings and hide them in qui
   assert.match(deep, /<option value="2" selected="">2 层/);
   assert.doesNotMatch(deep, /模型推理|推理强度/);
   const quick = renderToStaticMarkup(createElement(ResearchControls, { ...controls, mode: "quick" }));
-  assert.match(quick, /由所选模型直接回答/);
-  assert.match(quick, /联网搜索/);
-  assert.match(quick, /资料/);
+  assert.match(quick, /快速问答/);
+  assert.match(quick, /单模型直接回答/);
   assert.doesNotMatch(quick, /深度研究设置|最大智能体数|子智能体最大派生层级|模型推理|推理强度/);
   for (const mode of ["deep", "quick"]) {
     const input = renderToStaticMarkup(createElement(ResearchComposer, { ...composer, mode }));
     assert.doesNotMatch(input, /回答模式|深度研究设置|最大智能体数|子智能体最大派生层级/);
+    assert.doesNotMatch(input, /核对实验/);
     assert.match(input, /<textarea/);
     assert.match(input, /联网搜索/);
     assert.match(input, /资料/);
   }
+});
+
+test("answer sources show the first two by default and can expand the rest", () => {
+  const sources = Array.from({ length: 4 }, (_, index) => ({ label: `Local ${index + 1}`, title: `paper-${index + 1}.pdf` }));
+  const markup = renderToStaticMarkup(createElement(MessageList, {
+    messages: [{ role: "assistant", mode: "quick", content: "Answer [Local 4]", sources }],
+    busy: false,
+    onEditQuestion() {},
+  }));
+  assert.match(markup, /展开全部/);
+  assert.match(markup, /aria-expanded="false"/);
+  assert.equal((markup.match(/hidden=""/g) || []).length, 2);
+  assert.match(markup, /id="sources-0-Local4"[^>]*hidden=""/);
+
+  const single = renderToStaticMarkup(createElement(MessageList, {
+    messages: [{ role: "assistant", mode: "quick", content: "Answer [Local 1]", sources: sources.slice(0, 1) }],
+    busy: false,
+    onEditQuestion() {},
+  }));
+  assert.doesNotMatch(single, /展开全部/);
+  assert.doesNotMatch(single, /hidden=""/);
 });
 
 test("sidebar mode and collaboration controls lock while the workspace is unavailable", () => {
@@ -83,7 +104,7 @@ test("both workspaces use matching research and comparison navigation actions", 
       createElement(WorkspaceNavigation, { isAdmin: true })));
     assert.equal((html.match(/aria-label="工作区功能导航"/g) || []).length, 1);
     assert.equal((html.match(/aria-label="工作区常用功能"/g) || []).length, 1);
-    assert.match(html, /href="\/research"[^>]*>.*?新建研究/);
+    assert.match(html, /href="\/research"[^>]*>.*?研究对话/);
     assert.match(html, /href="\/research\/comparisons"[^>]*>.*?实验核验/);
     for (const [path, label] of [
       ["/sources", "资料库"],
@@ -122,6 +143,10 @@ test("research sidebar keeps mode controls and history within common navigation"
   assert.match(html, /最近研究/);
   assert.match(html, /搜索历史记录/);
   assert.match(html, /账户菜单/);
+  const primaryNav = html.indexOf('aria-label="工作区功能导航"');
+  const modeControls = html.indexOf("回答模式");
+  const commonNav = html.indexOf('aria-label="工作区常用功能"');
+  assert.ok(primaryNav < modeControls && modeControls < commonNav);
 });
 
 test("quick replies never render research cards even with historical research events", () => {

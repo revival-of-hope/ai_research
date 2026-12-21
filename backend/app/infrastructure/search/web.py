@@ -11,6 +11,7 @@ import httpx
 from app.core.endpoints import validate_provider_url
 from app.domain.research import ProviderConfig
 from app.domain.workspace import InvalidInput
+from app.infrastructure.agents.settings import model_request_timeout
 
 SearchResults = list[dict[str, str]]
 SearchCallable = Callable[[str, int], Awaitable[SearchResults]]
@@ -78,8 +79,11 @@ def _url(value: object) -> str:
     return ""
 
 
-def _text(value: object, maximum: int) -> str:
-    return value.strip()[:maximum] if isinstance(value, str) else ""
+def _text(value: object, maximum: int | None = None) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    return text if maximum is None else text[:maximum]
 
 
 def _deepseek_results(body: dict, limit: int) -> SearchResults:
@@ -96,7 +100,7 @@ def _deepseek_results(body: dict, limit: int) -> SearchResults:
             {
                 "title": _text(item.get("title"), 500) or url,
                 "url": url,
-                "snippet": _text(item.get("summary") or item.get("snippet"), 1200),
+                "snippet": _text(item.get("summary") or item.get("snippet")),
                 "published": _text(item.get("date"), 100),
             }
         )
@@ -156,7 +160,8 @@ def _openai_results(body: dict, limit: int) -> SearchResults:
     if (
         not isinstance(output, list)
         or body.get("error")
-        or body.get("status") in ("failed", "cancelled", "in_progress", "queued")
+        or body.get("status") in ("failed", "cancelled", "in_progress", "queued", "incomplete")
+        or body.get("incomplete_details")
     ):
         raise WebSearchError("搜索模型返回格式无法识别，请稍后重试。")
     calls = [
@@ -231,7 +236,7 @@ def make_web_search(
     provider: ProviderConfig,
     *,
     client: httpx.AsyncClient | None = None,
-    timeout: float = 30,
+    timeout: float | None = None,
     on_model_request: Callable[[], None] | None = None,
     on_usage: Callable[[dict[str, int]], None] | None = None,
 ) -> SearchCallable:
@@ -241,28 +246,35 @@ def make_web_search(
     cancellation propagates, and the deadline also covers injected transports.
     """
     endpoint, deepseek = _endpoint(provider)
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("Search timeout must be positive and finite")
+    if timeout is not None and (not math.isfinite(timeout) or timeout < 0):
+        raise ValueError("Search timeout must be non-negative and finite")
+    timeout = model_request_timeout() if timeout is None else timeout or None
 
     async def search(query: str, limit: int = 6) -> SearchResults:
         query = query.strip()
         if not query:
             raise WebSearchError("搜索关键词不能为空。")
-        limit = max(1, min(50, limit))
+        limit = max(1, min(50, limit)) if deepseek else max(1, limit)
         if deepseek:
-            payload = {"query": query[:128], "count": limit, "need_content": False}
+            if len(query) > 10_000:
+                raise WebSearchError(
+                    "DeepSeek 单次搜索最多接收 10000 个字符，请精简搜索词或分开搜索。"
+                )
+            payload = {"query": query, "count": limit, "need_content": False}
         else:
             payload = {
                 "model": provider.model,
                 "input": query,
                 "instructions": (
-                    "Search for the query and provide a concise evidence summary with URL citations."
+                    "Resolve this specific query using as few focused searches as necessary. "
+                    "Prefer one search and authoritative primary sources. Reuse useful results; "
+                    "do not repeat searches, chase tangents, or collect links for their own sake. "
+                    "Stop once the query has adequate evidence, then provide a concise evidence "
+                    "summary with URL citations."
                 ),
-                "tools": [{"type": "web_search", "search_context_size": "low"}],
+                "tools": [{"type": "web_search"}],
                 "tool_choice": "required",
-                "max_tool_calls": 1,
                 "reasoning": {"effort": "medium"},
-                "max_output_tokens": 4000,
                 "include": ["web_search_call.action.sources"],
                 "store": False,
             }

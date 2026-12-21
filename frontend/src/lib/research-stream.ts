@@ -6,6 +6,7 @@ export type ResearchStreamPayload = {
   provider_id: number;
   conversation_id: number | null;
   document_ids: number[];
+  comparison_ids?: number[];
   web_search: boolean;
   mode: ResearchMode;
   max_agents?: number;
@@ -20,6 +21,7 @@ export type ResearchCompletion = {
   sources: ResearchSource[];
   run_id?: string;
   mode?: ResearchMode;
+  comparison_versions?: Record<string, number>;
 };
 
 type Callbacks = {
@@ -48,13 +50,14 @@ export async function runResearchStream(payload: ResearchStreamPayload, callback
         sources: Array.isArray(event.data.sources) ? event.data.sources as ResearchSource[] : [],
         run_id: event.data.run_id ? String(event.data.run_id) : undefined,
         mode: event.data.mode === "quick" || event.data.mode === "deep" ? event.data.mode : mode,
+        comparison_versions: event.data.comparison_versions as Record<string, number> | undefined,
       });
       completed = true;
       return false;
     } else if (event.type === "error") {
       throw new Error(String(event.data.message || "回答请求失败，请检查模型设置后重试"));
-    } else if (["plan", "agent", "progress", "search"].includes(event.type)) {
-      if (mode !== "quick" || event.type === "search") callbacks.onEvent(event);
+    } else if (["plan", "agent", "progress", "search", "tool", "proposal"].includes(event.type)) {
+      if (mode !== "quick" || ["search", "tool", "proposal"].includes(event.type)) callbacks.onEvent(event);
     }
     // Private reasoning is never rendered. Legacy thinking is read only from saved history.
   }, signal);

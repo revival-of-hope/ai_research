@@ -73,6 +73,39 @@ def test_responses_uses_medium_thinking_and_returns_structured_plan():
     assert responses_settings()["openai_reasoning_effort"] == "medium"
 
 
+def test_probe_uses_the_same_reasoning_settings_without_an_output_cap(monkeypatch):
+    original_client = httpx.AsyncClient
+    requests = []
+
+    def respond(request):
+        payload = json.loads(request.content)
+        requests.append(payload)
+        assert payload["reasoning"] == {"effort": "medium"}
+        assert "max_output_tokens" not in payload
+        return httpx.Response(200, json={
+            "id": "probe_response", "object": "response", "created_at": 1,
+            "model": "model", "status": "completed",
+            "output": [{
+                "id": "message", "type": "message", "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": "OK", "annotations": []}],
+            }],
+            "usage": {"input_tokens": 5, "output_tokens": 300, "total_tokens": 305},
+        })
+
+    class MockClient(original_client):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs, transport=httpx.MockTransport(respond))
+
+    monkeypatch.setattr(probe.httpx, "AsyncClient", MockClient)
+    preset = ModelPreset(
+        None, 1, "Preset", "https://api.openai.com/v1", "model",
+        encrypt_secret("test-key"), provider_type="openai",
+    )
+    asyncio.run(probe.probe_provider(preset))
+    assert len(requests) == 1
+
+
 @pytest.mark.parametrize("status", [400, 401, 402, 403, 404, 429, 500])
 def test_probe_does_not_leak_sdk_runtime_exception_bodies(monkeypatch, status):
     original = httpx.AsyncClient

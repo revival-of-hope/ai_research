@@ -7,22 +7,34 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlmodel import Session
 
+from app.api.comparisons import comparison_service
 from app.api.comparisons import router as comparison_router
 from app.api.deps import CurrentUser, SessionDep
+from app.application.service.comparison import ComparisonService
 from app.application.service.research import ResearchService
+from app.core.config import settings
+from app.domain.comparison import ComparisonConflict, ComparisonNotFound
 from app.domain.research import (
     ConversationNotFound,
     DocumentNotFound,
+    ProposalConflict,
+    ProposalNotFound,
     ProviderNotConfigured,
     ResearchCommand,
 )
 from app.infrastructure.agents.answer import DirectAnswerRunner
+from app.infrastructure.agents.comparison import extract_evidence
+from app.infrastructure.agents.materials import MaterialBackend
 from app.infrastructure.agents.research import PydanticResearchRunner
+from app.infrastructure.chart_files import LocalChartFiles
+from app.infrastructure.repo.comparison import SqlComparisonRepository
 from app.infrastructure.uow.research import SqlResearchUnitOfWork
+from app.schemas.comparison import ComparisonPublic
 from app.schemas.research import (
     ConversationPublic,
     ConversationUpdate,
     MessagePublic,
+    ProposalApplyRequest,
     ResearchRequest,
     ResearchRunPublic,
 )
@@ -31,15 +43,68 @@ router = APIRouter(prefix="/research", tags=["research"])
 router.include_router(comparison_router)
 
 
+class _SharedComparisonUnitOfWork:
+    """Run ComparisonService on the research transaction without its own commit."""
+
+    def __init__(self, session: Session):
+        self.session = session
+        self.comparisons = SqlComparisonRepository(session)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return None
+
+    def commit(self) -> None:
+        self.session.flush()
+
+    def rollback(self) -> None:
+        return None
+
+
 def research_service(session: Session) -> ResearchService:
     bind = session.get_bind()
+    comparisons = comparison_service(session)
+
+    def runner_factory(prepared):
+        if prepared.command.mode == "quick":
+            return DirectAnswerRunner(prepared)
+        return PydanticResearchRunner(prepared)
+
+    def comparison_reader(user_id: int, comparison_id: int) -> dict:
+        return comparisons.get(user_id, comparison_id)
+
+    def comparison_updater(
+        research_uow,
+        user_id: int,
+        comparison_id: int,
+        updates: list[dict],
+        extra_updates: list[dict],
+        expected_revision: int,
+    ) -> dict:
+        shared = _SharedComparisonUnitOfWork(research_uow.session)
+        service = ComparisonService(
+            lambda: shared,
+            extract_evidence,
+            LocalChartFiles(settings.upload_dir),
+            extraction_timeout_seconds=settings.research_timeout_seconds or None,
+        )
+        return service.update(
+            user_id,
+            comparison_id,
+            updates,
+            False,
+            expected_revision=expected_revision,
+            extra_updates=extra_updates,
+        )
+
     return ResearchService(
         lambda: SqlResearchUnitOfWork(Session(bind), owns_session=True),
-        lambda prepared: (
-            DirectAnswerRunner(prepared)
-            if prepared.command.mode == "quick"
-            else PydanticResearchRunner(prepared)
-        ),
+        runner_factory,
+        comparison_reader=comparison_reader,
+        comparison_updater=comparison_updater,
+        material_backend=MaterialBackend(bind),
     )
 
 
@@ -94,10 +159,16 @@ async def ask_stream(
         prepared = service.prepare(
             int(user.id),
             ResearchCommand(
-                **(payload.model_dump() | {"document_ids": tuple(payload.document_ids)})
+                **(
+                    payload.model_dump()
+                    | {
+                        "document_ids": tuple(payload.document_ids),
+                        "comparison_ids": tuple(payload.comparison_ids),
+                    }
+                )
             ),
         )
-    except (ConversationNotFound, DocumentNotFound) as error:
+    except (ConversationNotFound, DocumentNotFound, ComparisonNotFound) as error:
         raise HTTPException(404, str(error)) from error
     except ProviderNotConfigured as error:
         raise HTTPException(422, str(error)) from error
@@ -149,3 +220,29 @@ async def ask_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/runs/{run_id}/proposals/{proposal_id}/apply", response_model=ComparisonPublic)
+def apply_research_proposal(
+    run_id: str,
+    proposal_id: str,
+    user: CurrentUser,
+    session: SessionDep,
+    payload: ProposalApplyRequest | None = None,
+):
+    expected_revision = payload.expected_revision if payload is not None else None
+    try:
+        return research_service(session).apply_proposal(
+            int(user.id),
+            run_id,
+            proposal_id,
+            expected_revision,
+        )
+    except (
+        ConversationNotFound, ProposalNotFound, ComparisonNotFound, DocumentNotFound,
+    ) as error:
+        raise HTTPException(404, str(error)) from error
+    except (ProposalConflict, ComparisonConflict) as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error

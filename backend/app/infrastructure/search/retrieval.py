@@ -6,7 +6,6 @@ from sqlmodel import Session, select
 from app.models.documents import DocumentChunk, SourceDocument
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9_.+-]*|[\u3400-\u9fff]+")
-MAX_CANDIDATE_CHUNKS = 4_000
 
 
 def _fold(value: str) -> str:
@@ -52,8 +51,7 @@ def retrieve_chunks(
             SourceDocument.status == "ready",
             DocumentChunk.document_id.in_(document_ids),
         )
-        .order_by(DocumentChunk.ordinal)
-        .limit(MAX_CANDIDATE_CHUNKS)
+        .order_by(DocumentChunk.document_id, DocumentChunk.ordinal, DocumentChunk.id)
     )
     rows = list(session.exec(statement).all())
     terms = _query_terms(query)
@@ -67,6 +65,50 @@ def retrieve_chunks(
     return [
         {
             "document_id": chunk.document_id,
+            "chunk_id": chunk.id,
+            "ordinal": chunk.ordinal,
+            "filename": filename,
+            "content": chunk.content,
+        }
+        for _, chunk, filename in selected
+    ]
+
+
+def search_material_chunks(
+    session: Session,
+    user_id: int,
+    document_ids: list[int] | tuple[int, ...],
+    query: str,
+    limit: int = 8,
+) -> list[dict[str, str | int]]:
+    """Rank chunks inside an already approved, user-owned document scope."""
+    ids = list(dict.fromkeys(int(value) for value in document_ids))
+    if not ids:
+        return []
+    statement = (
+        select(DocumentChunk, SourceDocument.filename)
+        .join(SourceDocument, SourceDocument.id == DocumentChunk.document_id)
+        .where(
+            SourceDocument.user_id == user_id,
+            SourceDocument.id.in_(ids),
+            SourceDocument.status == "ready",
+        )
+        .order_by(DocumentChunk.document_id, DocumentChunk.ordinal, DocumentChunk.id)
+    )
+    rows = list(session.exec(statement).all())
+    terms = _query_terms(query)
+    ranked = [
+        (_score(query, terms, filename, chunk.content), chunk, filename)
+        for chunk, filename in rows
+    ]
+    ranked.sort(key=lambda item: (-item[0], item[1].document_id, item[1].ordinal))
+    matching = [item for item in ranked if item[0] > 0]
+    selected = (matching or ranked)[:limit]
+    return [
+        {
+            "document_id": int(chunk.document_id),
+            "chunk_id": int(chunk.id),
+            "ordinal": int(chunk.ordinal),
             "filename": filename,
             "content": chunk.content,
         }

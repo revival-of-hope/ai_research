@@ -150,15 +150,31 @@ def _validate_borrowed_macs(series: dict, fields: list[Any]) -> None:
 
 def validate_chart_paper_evidence(series: dict, chunks: list[dict]) -> None:
     """Validate every row that still claims to be automatically extracted."""
-    contents = {int(chunk["id"]): str(chunk["content"]) for chunk in chunks}
+    by_id = {int(chunk["id"]): chunk for chunk in chunks}
+    document_ids = {
+        int(row["document_id"])
+        for row in series.get("paper", {}).get("rows", [])
+        if row.get("source_type") == "auto" and row.get("document_id") is not None
+    }
+    if len(document_ids) > 1:
+        raise ValueError("自动提取的论文图表数据必须来自同一份资料")
     for row in series.get("paper", {}).get("rows", []):
         if row.get("source_type") != "auto":
             continue
         chunk_id = row.get("chunk_id")
         excerpt = row.get("source_excerpt")
-        if chunk_id not in contents or not excerpt:
+        chunk = by_id.get(chunk_id) if chunk_id is not None else None
+        if chunk is None or not excerpt:
             raise ValueError("自动提取的论文数据缺少可核实的原文")
-        if not source_contains_excerpt(contents[chunk_id], excerpt):
+        row_document_id = row.get("document_id")
+        chunk_document_id = chunk.get("document_id")
+        if (
+            row_document_id is not None
+            and chunk_document_id is not None
+            and int(row_document_id) != int(chunk_document_id)
+        ):
+            raise ValueError("自动提取的论文依据指向了错误的资料")
+        if not source_contains_excerpt(str(chunk["content"]), excerpt):
             raise ValueError("自动提取的论文摘录不在原文中")
         raw_value = row.get("raw_value") or row.get("value")
         if not _value_in_excerpt(str(raw_value) if raw_value is not None else None, excerpt):
@@ -285,6 +301,7 @@ def build_chart_view(
             "missing_run": matched is None or run_value is None,
             "paper_excerpt": row.get("source_excerpt"),
             "paper_chunk_id": row.get("chunk_id"),
+            "paper_document_id": row.get("document_id"),
             "run_raw_row": matched.get("raw_row") if matched else None,
             "run_source_line": matched.get("source_line") if matched else None,
         })

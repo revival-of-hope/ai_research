@@ -28,18 +28,26 @@ export function ResearchPage() {
     if (research.loading || research.busy || loadedLocation.current === locationKey) return;
     loadedLocation.current = locationKey;
     const id = Number(params.get("conversation"));
+    const mode = params.get("mode");
+    const ids = params.getAll("document").map(Number).filter((value) => Number.isSafeInteger(value) && value > 0);
+    const comparisonIds = params.getAll("comparison").map(Number).filter((value) => Number.isSafeInteger(value) && value > 0);
     if (Number.isSafeInteger(id) && id > 0) {
       const item = research.conversations.find((conversation) => conversation.id === id);
       if (item?.kind === "comparison" && item.comparison_id) {
         navigate(`/research/comparisons?comparison=${item.comparison_id}`, { replace: true });
         return;
       }
-      void research.openConversation(id);
+      void research.openConversation(id, {
+        documents: params.has("document") ? ids : undefined,
+        comparisons: params.has("comparison") ? comparisonIds : undefined,
+        mode: mode === "quick" || mode === "deep" ? mode : undefined,
+      });
+      return;
     }
-    const mode = params.get("mode");
     if (mode === "quick" || mode === "deep") research.setMode(mode);
-    const ids = params.getAll("document").map(Number).filter((value) => Number.isSafeInteger(value) && value > 0);
+    else if (comparisonIds.length) research.setMode("quick");
     research.selectDocuments(ids);
+    research.selectComparisons(comparisonIds);
   }, [locationKey, research.loading, research.busy, research, params, navigate]);
 
   function fillQuestion(value: string) {
@@ -47,7 +55,7 @@ export function ResearchPage() {
     requestAnimationFrame(() => document.getElementById("research-question")?.focus());
   }
 
-  const composer = <ResearchComposer value={research.question} documents={research.documents} providers={research.providers.filter((item) => item.compatible)} selectedProviderId={research.selectedProviderId} selectedDocs={research.selectedDocs} webSearch={research.webSearch} mode={research.mode} busy={research.busy} disabled={research.loading || research.historyLoading} spacious={!research.messages.length} onChange={research.setQuestion} onToggleDocument={research.toggleDocument} onToggleWeb={() => research.setWebSearch((value) => !value)} onSelectProvider={research.selectProvider} onConfigureProviders={() => setSettingsSection("providers")} onOpenSources={() => setSettingsSection("sources")} onSubmit={() => { setPageError(""); setDismissedError(""); void research.submit(); }} onStop={research.stop} />;
+  const composer = <ResearchComposer value={research.question} documents={research.documents} providers={research.providers.filter((item) => item.compatible)} selectedProviderId={research.selectedProviderId} selectedDocs={research.selectedDocs} comparisons={research.comparisons} selectedComparisons={research.selectedComparisons} onToggleComparison={research.toggleComparison} webSearch={research.webSearch} mode={research.mode} busy={research.busy} disabled={research.loading || research.historyLoading} spacious={!research.messages.length} onChange={research.setQuestion} onToggleDocument={research.toggleDocument} onToggleWeb={() => research.setWebSearch((value) => !value)} onSelectProvider={research.selectProvider} onConfigureProviders={() => setSettingsSection("providers")} onOpenSources={() => setSettingsSection("sources")} onSubmit={() => { setPageError(""); setDismissedError(""); void research.submit(); }} onStop={research.stop} />;
 
   return <div className="flex h-dvh overflow-hidden bg-white text-slate-950">
     <ResearchSidebar conversations={research.conversations} activeId={research.conversationId} email={user?.email} isAdmin={user?.is_admin} busy={research.busy} loading={research.loading} mobileOpen={mobileOpen} mode={research.mode} maxAgents={research.maxAgents} maxDepth={research.maxDepth} disabled={research.busy || research.loading || research.historyLoading} onModeChange={research.setMode} onMaxAgentsChange={research.setMaxAgents} onMaxDepthChange={research.setMaxDepth} onCloseMobile={closeMobile} onNew={() => { research.newConversation(); navigate("/research"); }} onOpen={(id) => {

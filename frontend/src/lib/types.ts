@@ -79,6 +79,8 @@ export type Message = {
   events?: ResearchEvent[];
   usage?: TokenUsage;
   run_id?: string;
+  comparison_versions?: Record<string, number>;
+  proposal_states?: Record<string, string>;
   status?: "running" | "completed" | "failed" | "cancelled";
   error?: string | null;
 };
@@ -92,6 +94,10 @@ export type ResearchRun = {
   status: "running" | "completed" | "failed" | "cancelled";
   mode: ResearchMode;
   question: string;
+  comparison_ids?: number[];
+  comparison_versions?: Record<string, number>;
+  proposal_states?: Record<string, string>;
+  document_ids?: number[];
   sources: ResearchSource[];
   events: ResearchEvent[];
   usage: TokenUsage;

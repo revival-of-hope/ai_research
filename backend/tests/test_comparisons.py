@@ -729,7 +729,7 @@ def test_pair_deadline_returns_gateway_timeout_without_saving(client_db, monkeyp
             cancelled.append(source["id"])
 
     monkeypatch.setattr(
-        "app.application.service.comparison.COMPARISON_EXTRACTION_TIMEOUT_SECONDS", 0.01,
+        "app.api.comparisons.settings.research_timeout_seconds", 0.01,
     )
     monkeypatch.setattr("app.api.comparisons.extract_evidence", slow_extract)
     response = client.post("/api/research/comparisons", json={
@@ -765,7 +765,7 @@ def test_pair_extraction_runs_both_sources_within_one_deadline(client_db, monkey
         return {}
 
     monkeypatch.setattr(
-        "app.application.service.comparison.COMPARISON_EXTRACTION_TIMEOUT_SECONDS", 0.5,
+        "app.api.comparisons.settings.research_timeout_seconds", 0.5,
     )
     monkeypatch.setattr("app.api.comparisons.extract_evidence", wait_for_pair)
     response = client.post("/api/research/comparisons", json={
@@ -845,7 +845,7 @@ def test_api_disconnect_cancels_extraction_and_persists_nothing(client_db, monke
         assert session.exec(select(ComparisonRecord)).all() == []
 
 
-def test_deepseek_extractor_uses_prompted_json_responses_and_fails_closed(monkeypatch):
+def test_deepseek_extractor_uses_non_strict_native_output_and_fails_closed(monkeypatch):
     import asyncio
     import json
 
@@ -861,10 +861,12 @@ def test_deepseek_extractor_uses_prompted_json_responses_and_fails_closed(monkey
         payload = json.loads(request.content)
         requests.append(payload)
         assert request.url.path.endswith("/responses")
-        assert payload["text"]["format"]["type"] == "json_object"
+        assert payload["text"]["format"]["type"] == "json_schema"
+        assert payload["text"]["format"]["strict"] is False
         assert payload.get("tools", []) == []
         assert payload["store"] is False
-        assert payload["reasoning"] == {"effort": "none"}
+        assert payload["reasoning"] == {"effort": "medium"}
+        assert "max_output_tokens" not in payload
         answer = {
             "fields": [{
                 "key": "split", "value": "test2017",
@@ -1116,3 +1118,693 @@ def test_openapi_documents_only_the_integrated_research_endpoints():
     assert "/api/research/comparisons" in paths
     assert "/api/research/comparisons/{comparison_id}/source-chunks/{side}" in paths
     assert not any(path.startswith("/api/comparisons") for path in paths)
+
+
+def test_multifile_table_c_materials_scope_and_revision_contract(client_db, monkeypatch):
+    client, _ = client_db
+    register(client, "rt-p3@example.com")
+    preset_id = provider(client)
+    paper = upload(
+        client,
+        "rt-detr-main.md",
+        "Table 1. Main paper result.\nModel Top-1 Acc.\nTinyNet 99.9%\n",
+    )
+    appendix = upload(
+        client,
+        "appendix-rt-detr.md",
+        "Appendix C\n"
+        "Table C. Results on ImageNet validation at 224x224.\n"
+        "Model Top-1 Acc.\n"
+        "TinyNet conv 81.2%\n",
+    )
+    run = upload(
+        client,
+        "rt-detr-run.md",
+        "Model: TinyNet\nDataset: ImageNet-1K\nSplit: validation\n"
+        "Training: from scratch\nPreprocessing: 224x224\n"
+        "Metric: top-1 accuracy\nUnit: percent\nValue: 80.0%\n",
+    )
+    calls = []
+
+    async def extract(_provider, source, _metric):
+        calls.append(source["id"])
+        if source["id"] != run:
+            return {}
+        chunk = source["chunks"][0]
+        content = chunk["content"]
+        chunk_id = chunk["id"]
+        return {
+            "dataset": Evidence("ImageNet-1K", content, chunk_id),
+            "split": Evidence("validation", content, chunk_id),
+            "model": Evidence("TinyNet", content, chunk_id),
+            "training": Evidence("from scratch", content, chunk_id),
+            "preprocessing": Evidence("224x224", content, chunk_id),
+            "metric": Evidence("top-1 accuracy", content, chunk_id),
+            "unit": Evidence("%", content, chunk_id),
+            "value": Evidence("80.0%", content, chunk_id),
+        }
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    response = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper,
+        "run_document_id": run,
+        "paper_document_ids": [appendix],
+        "run_document_ids": [],
+        "provider_id": preset_id,
+        "metric": "top-1 accuracy",
+        "target": {
+            "model": "TinyNet",
+            "table": "Table C",
+            "qualifier": "ImageNet validation",
+        },
+    })
+    assert response.status_code == 201, response.text
+    assert calls == [run]
+    record = response.json()
+    assert record["revision"] == 1
+    assert record["paper_document_ids"] == [appendix]
+    assert record["materials"] == [{
+        "document_id": appendix,
+        "filename": "appendix-rt-detr.md",
+        "side": "paper",
+        "role": "appendix",
+    }]
+    fields = {item["key"]: item for item in record["fields"]}
+    assert fields["value"]["paper"]["value"] == "81.2%"
+    assert fields["value"]["paper"]["document_id"] == appendix
+    assert fields["value"]["paper"]["location"]["table"] == "table c"
+
+    evidence = client.get(
+        f"/api/research/comparisons/{record['id']}/evidence/paper/value"
+        f"?document_id={appendix}",
+    )
+    assert evidence.status_code == 200, evidence.text
+    assert evidence.json()["filename"] == "appendix-rt-detr.md"
+    assert evidence.json()["document_id"] == appendix
+    assert evidence.json()["table_label"] == "table c"
+
+    chunks = client.get(
+        f"/api/research/comparisons/{record['id']}/source-chunks/paper"
+        f"?document_id={appendix}",
+    )
+    assert chunks.status_code == 200, chunks.text
+    assert chunks.json()
+    assert all(item["document_id"] == appendix for item in chunks.json())
+    assert chunks.json()[0]["filename"] == "appendix-rt-detr.md"
+
+    rows = client.post(
+        f"/api/research/comparisons/{record['id']}/chart/paper-rows"
+        f"?document_id={appendix}",
+    )
+    assert rows.status_code == 200, rows.text
+    assert rows.json()["rows"][0]["document_id"] == appendix
+    assert rows.json()["rows"][0]["table"] == "table c"
+    assert rows.json()["rows"][0]["value"] == 81.2
+
+
+def test_patch_attaches_material_updates_existing_evidence_and_checks_revision(
+    client_db, monkeypatch,
+):
+    client, _ = client_db
+    register(client, "attach@example.com")
+    preset_id = provider(client)
+    paper = upload(client, "paper.md", "Dataset: CIFAR")
+    run = upload(client, "run.md", "Dataset: ImageNet")
+
+    async def extract(_provider, source, _metric):
+        chunk = source["chunks"][0]
+        content = chunk["content"]
+        value = "CIFAR" if "CIFAR" in content else "ImageNet"
+        return {"dataset": Evidence(value, content, chunk["id"])}
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    created = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper,
+        "run_document_id": run,
+        "provider_id": preset_id,
+        "metric": "dataset comparison",
+    })
+    assert created.status_code == 201, created.text
+    record = created.json()
+    assert record["revision"] == 1
+    assert record["paper_document_ids"] == []
+
+    appendix = upload(client, "appendix.md", "Dataset: ImageNet-1K\nVerified appendix note.")
+    foreign = upload(client, "foreign.md", "Dataset: COCO")
+    attached = client.patch(
+        f"/api/research/comparisons/{record['id']}",
+        json={"expected_revision": 1, "paper_document_ids": [appendix]},
+    )
+    assert attached.status_code == 200, attached.text
+    assert attached.json()["revision"] == 2
+    assert attached.json()["paper_document_ids"] == [appendix]
+
+    chunks = client.get(
+        f"/api/research/comparisons/{record['id']}/source-chunks/paper"
+        f"?document_id={appendix}",
+    ).json()
+    appendix_chunk = chunks[0]
+    current = client.get(f"/api/research/comparisons/{record['id']}").json()
+    dataset = next(item for item in current["fields"] if item["key"] == "dataset")
+    updated = client.patch(
+        f"/api/research/comparisons/{record['id']}",
+        json={
+            "expected_revision": 2,
+            "updates": [{
+                "key": "dataset",
+                "paper_value": "ImageNet-1K",
+                "run_value": dataset["run"]["value"],
+                "paper_source": {
+                    "document_id": appendix,
+                    "chunk_id": appendix_chunk["chunk_id"],
+                    "excerpt": "Dataset: ImageNet-1K",
+                },
+                "run_source": {
+                    "document_id": dataset["run"]["document_id"],
+                    "chunk_id": dataset["run"]["chunk_id"],
+                    "excerpt": dataset["run"]["excerpt"],
+                },
+                "review_status": "pending",
+                "note": "补挂后选择附录原文",
+            }],
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["revision"] == 3
+    saved_dataset = next(
+        item for item in updated.json()["fields"] if item["key"] == "dataset"
+    )
+    assert saved_dataset["paper"]["document_id"] == appendix
+    assert saved_dataset["paper"]["source_type"] == "manual"
+    assert saved_dataset["review_status"] == "pending"
+
+    stale = client.patch(
+        f"/api/research/comparisons/{record['id']}",
+        json={"expected_revision": 2, "confirm": True},
+    )
+    assert stale.status_code == 409, stale.text
+    assert "当前版本 3" in stale.json()["detail"]
+
+    invalid = client.patch(
+        f"/api/research/comparisons/{record['id']}",
+        json={
+            "expected_revision": 3,
+            "updates": [{
+                "key": "dataset",
+                "paper_value": "COCO",
+                "run_value": "ImageNet",
+                "paper_source": {
+                    "document_id": foreign,
+                    "chunk_id": 999999,
+                    "excerpt": "Dataset: COCO",
+                },
+                "review_status": "pending",
+                "note": "",
+            }],
+        },
+    )
+    assert invalid.status_code == 422, invalid.text
+    assert client.get(
+        f"/api/research/comparisons/{record['id']}",
+    ).json()["revision"] == 3
+
+
+def test_mixed_candidate_rejects_clear_target_constraint_conflicts():
+    from app.application.service.comparison import _paper_candidate_matches_target
+    from app.domain.comparison import EvidenceMap
+
+    def evidence(value, key, location=None):
+        return Evidence(
+            value, f"excerpt {value}", 1,
+            document_id=2,
+            source_type="extracted",
+            location=location or {},
+        )
+
+    target = {
+        "model": "PaLM 540B",
+        "table": "Table 27",
+        "qualifier": "MultiArith, Zero-shot-CoT",
+    }
+    wrong_dataset = EvidenceMap({
+        "dataset": evidence("GSM8K", "dataset", {"table": "table 27"}),
+        "model": evidence("PaLM 540B", "model", {"table": "table 27"}),
+        "metric": evidence("accuracy", "metric", {"table": "table 27"}),
+        "value": evidence("43.0", "value", {"table": "table 27"}),
+    })
+    assert not _paper_candidate_matches_target(
+        wrong_dataset, target, "accuracy",
+    )
+    wrong_dataset["dataset"] = evidence("MultiArith", "dataset", {"table": "table 27"})
+    assert _paper_candidate_matches_target(wrong_dataset, target, "accuracy")
+    wrong_dataset["model"] = evidence("ResNet-101", "model", {"table": "table 27"})
+    assert not _paper_candidate_matches_target(wrong_dataset, target, "accuracy")
+    wrong_dataset["model"] = evidence("PaLM", "model", {"table": "table 27"})
+    assert _paper_candidate_matches_target(wrong_dataset, target, "accuracy")
+    wrong_dataset["value"] = evidence("43.0", "value", {"table": "table 26"})
+    assert not _paper_candidate_matches_target(wrong_dataset, target, "accuracy")
+    wrong_dataset["value"] = evidence("43.0", "value", {"table": "table 27"})
+    wrong_dataset["metric"] = evidence("top-5 accuracy", "metric", {"table": "table 27"})
+    assert not _paper_candidate_matches_target(
+        wrong_dataset, {**target, "model": "PaLM 540B"}, "top-1 accuracy",
+    )
+    wrong_dataset["metric"] = evidence("accuracy", "metric", {"table": "table 27"})
+    wrong_dataset["training"] = evidence(
+        "multi-scale inference", "training", {"figure": "figure i"},
+    )
+    assert _paper_candidate_matches_target(wrong_dataset, target, "accuracy")
+
+
+def test_model_caption_must_match_row_without_crossing_another_caption():
+    from app.infrastructure.agents.comparison import _verified_caption_location
+
+    content = (
+        "Table B. Previous detector results.\n"
+        "RT-DETR-R50 24 42 136 108 55.3 (↑ 2.2)\n"
+        "Table C. Detection results on COCO val2017.\n"
+    )
+    ok, location = _verified_caption_location(
+        content,
+        "RT-DETR-R50 24 42 136 108 55.3 (↑ 2.2)",
+        "Table C. Detection results on COCO val2017.",
+    )
+    assert ok is True
+    assert location == {"table": "table c"}
+    wrong_ok, wrong_location = _verified_caption_location(
+        content,
+        "RT-DETR-R50 24 42 136 108 55.3 (↑ 2.2)",
+        "Table B. Previous detector results.",
+    )
+    assert wrong_ok is True
+    assert wrong_location == {"table": "table b"}
+
+    crossing = (
+        "RT-DETR-R50 24 42 136 108 55.3\n"
+        "Table B. Other table.\n"
+        "Table C. Target table.\n"
+    )
+    ok, _ = _verified_caption_location(
+        crossing, "RT-DETR-R50 24 42 136 108 55.3", "Table C. Target table.",
+    )
+    assert ok is False
+
+
+def test_explicit_metric_columns_and_missing_table_are_rejected():
+    from app.application.service.comparison import _paper_candidate_matches_target
+    from app.domain.comparison import EvidenceMap, metric_compatibility_status
+
+    assert metric_compatibility_status("COCO AP", "AP50") == "mismatch"
+    assert metric_compatibility_status("PQ", "mIoU") == "mismatch"
+    candidate = EvidenceMap({"value": Evidence("55.3", "55.3", 1)})
+    assert not _paper_candidate_matches_target(candidate, {"table": "Table C"}, "COCO AP")
+
+
+def test_missing_supplement_notice_requires_explicit_reference():
+    from app.application.service.comparison import _supplement_notice
+    from app.domain.comparison import build_fields
+
+    paper = {"documents": [{"primary": True}], "chunks": [{
+        "content": "Detailed results are shown in the supplementary material.",
+    }]}
+    assert "补充资料" in _supplement_notice(paper, build_fields({}, {}))
+    paper["documents"].append({"primary": False})
+    assert _supplement_notice(paper, build_fields({}, {})) is None
+
+
+def test_gap_extraction_keeps_deterministic_value_and_metric(client_db, monkeypatch):
+    client, _ = client_db
+    register(client, "gap@example.com")
+    preset_id = provider(client)
+    paper = upload(
+        client,
+        "paper.md",
+        "All experiments use ImageNet-22K pre-training and validation split. "
+        "A distractor has top-5 accuracy 99.9%.\n"
+        "Table 1. Results on ImageNet at 224x224.\n"
+        "Model Top-1 Acc.\n"
+        "ConvNeXt-A 82.1%\n",
+    )
+    run = upload(client, "run.md", "Model: ConvNeXt-A\nValue: 81.0%\n")
+    calls = []
+
+    async def extract(_provider, source, metric):
+        calls.append((source["side"], metric))
+        chunk = source["chunks"][0]
+        content = chunk["content"]
+        if source["side"] == "paper":
+            return {
+                "training": Evidence(
+                    "ImageNet-22K pre-training",
+                    "All experiments use ImageNet-22K pre-training",
+                    chunk["id"],
+                ),
+                "split": Evidence("validation", "validation split", chunk["id"]),
+                "metric": Evidence("top-5 accuracy", "top-5 accuracy", chunk["id"]),
+                "value": Evidence("99.9%", "99.9%", chunk["id"]),
+            }
+        return {"value": Evidence("81.0%", content, chunk["id"])}
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    response = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper,
+        "run_document_id": run,
+        "provider_id": preset_id,
+        "metric": "top-1 accuracy",
+        "target": {
+            "model": "ConvNeXt-A",
+            "table": "Table 1",
+            "qualifier": "ImageNet, 224x224",
+        },
+    })
+    assert response.status_code == 201, response.text
+    assert {side for side, _ in calls} == {"paper", "run"}
+    assert all(metric == "top-1 accuracy" for _, metric in calls)
+    fields = {item["key"]: item for item in response.json()["fields"]}
+    assert fields["value"]["paper"]["value"] == "82.1%"
+    assert fields["metric"]["paper"]["value"] == "Top-1 Acc."
+    assert fields["training"]["paper"]["value"] == "ImageNet-22K pre-training"
+    assert fields["split"]["paper"]["value"] == "validation"
+
+
+def test_explicit_target_uses_metric_instead_of_goal_for_extraction(
+    client_db, monkeypatch,
+):
+    client, _ = client_db
+    register(client, "goal@example.com")
+    preset_id = provider(client)
+    paper = upload(client, "paper.md", "Table 1. TinyNet 55.3%")
+    run = upload(client, "run.md", "TinyNet 55.1%")
+    received = []
+
+    async def extract(_provider, source, metric):
+        received.append((source["side"], metric))
+        return {}
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    response = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper,
+        "run_document_id": run,
+        "provider_id": preset_id,
+        "metric": "COCO AP",
+        "goal": "独立附录中的 Objects365 预训练结果",
+        "target": {
+            "model": "TinyNet",
+            "table": "Table C",
+            "qualifier": "COCO",
+        },
+    })
+    assert response.status_code == 201, response.text
+    assert {metric for _, metric in received} == {"COCO AP"}
+
+
+def test_model_only_appendix_result_survives_explicit_target_creation(
+    client_db, monkeypatch,
+):
+    client, _ = client_db
+    register(client, "appendix-model@example.com")
+    preset_id = provider(client)
+    paper = upload(client, "paper.md", "Table B. Main paper\nRT-DETR-R50 conv 99.9%")
+    appendix = upload(
+        client,
+        "rt-detr-supp.md",
+        "Table C. Detection results (APval) on COCO val2017.\n"
+        "RT-DETR-R50 conv 55.3%\n",
+    )
+    run = upload(client, "run.md", "RT-DETR-R50 54.9%")
+
+    async def extract(_provider, source, metric):
+        if source["side"] == "paper":
+            assert metric == "COCO AP"
+            chunk = next(item for item in source["chunks"] if "55.3%" in item["content"])
+            return {
+                "dataset": Evidence(
+                    "COCO", "Detection results (APval) on COCO val2017.", chunk["id"],
+                ),
+                "model": Evidence(
+                    "RT-DETR-R50", "RT-DETR-R50 conv 55.3%", chunk["id"],
+                ),
+                "metric": Evidence(
+                    "APval", "Detection results (APval)", chunk["id"],
+                ),
+                "value": Evidence(
+                    "55.3%", "RT-DETR-R50 conv 55.3%", chunk["id"],
+                ),
+            }
+        return {}
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    response = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper,
+        "run_document_id": run,
+        "paper_document_ids": [appendix],
+        "run_document_ids": [],
+        "provider_id": preset_id,
+        "metric": "COCO AP",
+        "goal": "独立附录中的 Objects365 预训练结果",
+        "target": {
+            "model": "RT-DETR-R50",
+            "table": "Table C",
+            "qualifier": "Objects365 pre-training, COCO fine-tune, ResNet-50",
+        },
+    })
+    assert response.status_code == 201, response.text
+    fields = {item["key"]: item for item in response.json()["fields"]}
+    assert fields["value"]["paper"]["value"] == "55.3%"
+    assert fields["value"]["paper"]["document_id"] == appendix
+    assert fields["value"]["paper"]["location"]["table"] == "table c"
+
+
+def test_extra_conditions_round_trip_and_update(client_db, monkeypatch):
+    client, _ = client_db
+    register(client, "conditions@example.com")
+    preset_id = provider(client)
+    paper = upload(client, "paper.md", "IoU: 0.50")
+    run = upload(client, "run.md", "IoU: 0.75\nAlternative IoU: 0.50")
+
+    async def extract(_provider, source, metric):
+        from app.domain.comparison import EvidenceMap, ExtraConditionCandidate
+
+        chunk = source["chunks"][0]
+        value = "0.50" if source["id"] == paper else "0.75"
+        result = EvidenceMap()
+        result.extra_conditions = [ExtraConditionCandidate(
+            key="iou_threshold",
+            label="IoU 阈值",
+            evidence=Evidence(value, f"IoU: {value}", chunk["id"]),
+            scope="COCO 评估",
+        )]
+        return result
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    created = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper,
+        "run_document_id": run,
+        "provider_id": preset_id,
+        "metric": "IoU comparison",
+    })
+    assert created.status_code == 201, created.text
+    record = created.json()
+    assert record["extra_conditions"][0]["key"] == "iou_threshold"
+    assert record["extra_conditions"][0]["status"] == "mismatch"
+    assert record["extra_conditions"][0]["scope"] == "COCO 评估"
+    assert record["comparability"]["coverage"]["complete"] is False
+    assert "任务条件待确认" in record["comparability"]["coverage"]["message"]
+
+    run_chunk = client.get(
+        f"/api/research/comparisons/{record['id']}/source-chunks/run",
+    ).json()[0]
+    updated = client.patch(
+        f"/api/research/comparisons/{record['id']}",
+        json={
+            "expected_revision": 1,
+            "extra_updates": [{
+                "key": "iou_threshold",
+                "run_value": "0.50",
+                "run_source": {
+                    "document_id": run,
+                    "chunk_id": run_chunk["chunk_id"],
+                    "excerpt": "Alternative IoU: 0.50",
+                },
+                "review_status": "confirmed",
+            }],
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["revision"] == 2
+    condition = updated.json()["extra_conditions"][0]
+    assert condition["status"] == "aligned"
+    assert condition["run"]["value"] == "0.50"
+    assert condition["review_status"] == "confirmed"
+
+
+def test_tongji_custom_provider_uses_high_prompted_output(monkeypatch):
+    import asyncio
+    import json
+
+    import httpx
+
+    from app.domain.research import ProviderConfig
+    from app.infrastructure.agents import comparison
+
+    requests = []
+    original_client = httpx.AsyncClient
+
+    def respond(request):
+        payload = json.loads(request.content)
+        requests.append(payload)
+        answer = {"fields": [{
+            "key": "dataset",
+            "value": "ImageNet",
+            "excerpt": "Dataset: ImageNet",
+            "chunk_id": 7,
+        }]}
+        return httpx.Response(200, json={
+            "id": "resp_tongji",
+            "object": "response",
+            "created_at": 1,
+            "model": "DeepSeek-V4.1-Flash",
+            "status": "completed",
+            "output": [{
+                "id": "msg_tongji",
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{
+                    "type": "output_text",
+                    "text": json.dumps(answer),
+                    "annotations": [],
+                }],
+            }],
+            "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+        })
+
+    class MockClient(original_client):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs, transport=httpx.MockTransport(respond))
+
+    monkeypatch.setattr(comparison.httpx, "AsyncClient", MockClient)
+    result = asyncio.run(comparison.extract_evidence(
+        ProviderConfig(
+            1, "Tongji", "https://agi.tongji.edu.cn/v1",
+            "DeepSeek-V4.1-Flash", "placeholder-key", "custom",
+        ),
+        {
+            "id": 1,
+            "filename": "paper.pdf",
+            "side": "paper",
+            "chunks": [{
+                "id": 7, "ordinal": 0, "content": "Dataset: ImageNet",
+            }],
+        },
+        "top-1 accuracy",
+    ))
+    assert result["dataset"] == Evidence("ImageNet", "Dataset: ImageNet", 7)
+    payload = requests[0]
+    assert payload["reasoning"] == {"effort": "high"}
+    assert payload["store"] is False
+    assert payload["text"]["format"]["type"] == "json_object"
+    assert payload.get("tools", []) == []
+
+
+def test_mixed_candidate_from_wrong_dataset_is_rejected(client_db, monkeypatch):
+    client, _ = client_db
+    register(client, "wrong-dataset@example.com")
+    preset_id = provider(client)
+    paper = upload(
+        client,
+        "paper.md",
+        "Table 27. Model scale study with PaLM.\n"
+        "Evaluation metric is accuracy on GSM8K dataset.\n"
+        "Model Accuracy\nPaLM 540B 43.0%\n",
+    )
+    run = upload(client, "run.md", "PaLM 540B 43.0%")
+
+    async def extract(_provider, source, _metric):
+        chunk = source["chunks"][0]
+        content = chunk["content"]
+        if source["side"] == "paper":
+            return {
+                "dataset": Evidence("GSM8K", content, chunk["id"]),
+                "metric": Evidence("accuracy", content, chunk["id"]),
+                "model": Evidence("PaLM 540B", content, chunk["id"]),
+                "value": Evidence("43.0%", content, chunk["id"]),
+            }
+        return {}
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    response = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper,
+        "run_document_id": run,
+        "provider_id": preset_id,
+        "metric": "accuracy",
+        "target": {
+            "model": "PaLM 540B",
+            "table": "Table 27",
+            "qualifier": "MultiArith, Zero-shot-CoT",
+        },
+    })
+    assert response.status_code == 201, response.text
+    fields = {item["key"]: item for item in response.json()["fields"]}
+    assert fields["dataset"]["paper"]["value"] is None
+    assert fields["value"]["paper"]["value"] is None
+    assert fields["value"]["run"]["value"] is None
+
+
+def test_goal_is_used_as_natural_language_metric_without_explicit_target(
+    client_db, monkeypatch,
+):
+    client, _ = client_db
+    register(client, "auto-goal@example.com")
+    preset_id = provider(client)
+    paper = upload(client, "paper.md", "TinyNet top-1 accuracy 55.3%")
+    run = upload(client, "run.md", "TinyNet top-1 accuracy 55.1%")
+    received = []
+
+    async def extract(_provider, source, metric):
+        received.append((source["side"], metric))
+        return {}
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    response = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper,
+        "run_document_id": run,
+        "provider_id": preset_id,
+        "metric": "核对实验条件与主要结果",
+        "goal": "核对 TinyNet top-1 accuracy",
+    })
+    assert response.status_code == 201, response.text
+    assert {metric for _, metric in received} == {"核对 TinyNet top-1 accuracy"}
+
+
+def test_auto_target_uses_verified_run_identity_without_copying_conditions(client_db, monkeypatch):
+    client, _ = client_db
+    register(client, "auto-target@example.com")
+    preset_id = provider(client)
+    paper = upload(client, "paper.md", "TinyNet top-1 accuracy 55.3% at 224x224")
+    run = upload(client, "run.md", "TinyNet top-1 accuracy 55.1% at 288x288")
+
+    async def extract(_provider, source, metric):
+        chunk = source["chunks"][0]
+        text = chunk["content"]
+        if source["side"] == "paper":
+            assert source["target"] == {"model": "TinyNet"}
+            assert metric == "top-1 accuracy"
+        return {
+            "model": Evidence("TinyNet", text, chunk["id"]),
+            "metric": Evidence("top-1 accuracy", text, chunk["id"]),
+            "preprocessing": Evidence(
+                "224x224" if source["side"] == "paper" else "288x288", text, chunk["id"],
+            ),
+            "value": Evidence("55.3%" if source["side"] == "paper" else "55.1%", text, chunk["id"]),
+        }
+
+    monkeypatch.setattr("app.api.comparisons.extract_evidence", extract)
+    response = client.post("/api/research/comparisons", json={
+        "paper_document_id": paper, "run_document_id": run,
+        "provider_id": preset_id, "metric": "核对实验条件与主要结果",
+    })
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert result["target"]["model"] == "TinyNet"
+    assert result["metric"] == "top-1 accuracy"
+    assert result["comparability"]["status"] == "conflict"
